@@ -138,7 +138,7 @@ export const GpuOfferSearchModal = () => {
         log_file: '/tmp/vllm.log',
         install_requirements: true,
         vllm_config: {
-            vllm_model_name: 'Qwen/Qwen3-14B',
+            vllm_model_name: 'x2bee/Polar-14B',
             vllm_max_model_len: 8192,
             vllm_host_ip: '0.0.0.0',
             vllm_port: 12434,
