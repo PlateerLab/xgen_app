@@ -2,8 +2,7 @@ import React, { memo, useState, useEffect, ChangeEvent, KeyboardEvent } from 're
 import styles from '@/app/canvas/assets/Node.module.scss';
 import { devLog } from '@/app/_common/utils/logger';
 import { fetchParameterOptions } from '@/app/api/parameterApi';
-import { LuRefreshCw } from 'react-icons/lu';
-import NodeModal from './NodeModal';
+import { LuRefreshCw, LuPlus, LuX } from 'react-icons/lu';
 import type {
     Parameter,
     NodeProps,
@@ -24,7 +23,15 @@ const Node: React.FC<NodeProps> = ({
     isSnapTargetInvalid,
     isPreview = false,
     onNodeNameChange,
-    onClearSelection
+    onParameterNameChange,
+    onParameterAdd,
+    onParameterDelete,
+    onClearSelection,
+    isPredicted = false,
+    predictedOpacity = 1.0,
+    onPredictedNodeHover,
+    onPredictedNodeClick,
+    onOpenNodeModal
 }) => {
     const { nodeName, inputs, parameters, outputs, functionId } = data;
     const [showAdvanced, setShowAdvanced] = useState<boolean>(false);
@@ -32,19 +39,6 @@ const Node: React.FC<NodeProps> = ({
     const [editingName, setEditingName] = useState<string>(nodeName);
     const [tool_name, setToolNameValue] = useState('tool_name');
     const [error, setError] = useState('');
-
-    // Modal 관련 상태
-    const [modalState, setModalState] = useState<{
-        isOpen: boolean;
-        paramId: string;
-        paramName: string;
-        currentValue: string;
-    }>({
-        isOpen: false,
-        paramId: '',
-        paramName: '',
-        currentValue: ''
-    });
 
 
     // API 기반 옵션을 관리하는 상태
@@ -55,6 +49,10 @@ const Node: React.FC<NodeProps> = ({
 
     // 툴팁 표시 상태를 관리하는 상태
     const [hoveredParam, setHoveredParam] = useState<string | null>(null);
+
+    // handle_id 파라미터 편집 상태
+    const [editingHandleParams, setEditingHandleParams] = useState<Record<string, boolean>>({});
+    const [editingHandleValues, setEditingHandleValues] = useState<Record<string, string>>({});
 
     // Sync editingName when nodeName changes
     useEffect(() => {
@@ -198,33 +196,82 @@ const Node: React.FC<NodeProps> = ({
         handleNameSubmit();
     };
 
-    const validationMessage = '최대 64자, 영문 대소문자(a-z, A-Z), 숫자(0-9), 언더스코어(_)';
-
-    // Modal 관련 함수
-    const openModal = (param: Parameter) => {
-        setModalState({
-            isOpen: true,
-            paramId: param.id,
-            paramName: param.name,
-            currentValue: String(param.value || '')
-        });
+    // handle_id 파라미터 편집 함수들
+    const handleHandleParamClick = (param: Parameter): void => {
+        if (isPreview || !param.handle_id) return;
+        const paramKey = `${id}-${param.id}`;
+        setEditingHandleParams(prev => ({ ...prev, [paramKey]: true }));
+        setEditingHandleValues(prev => ({
+            ...prev,
+            [paramKey]: (param.name && param.name.toString().trim()) || param.id
+        }));
     };
 
-    const closeModal = () => {
-        setModalState({
-            isOpen: false,
-            paramId: '',
-            paramName: '',
-            currentValue: ''
-        });
+    const handleHandleParamChange = (e: ChangeEvent<HTMLInputElement>, param: Parameter): void => {
+        const paramKey = `${id}-${param.id}`;
+        setEditingHandleValues(prev => ({ ...prev, [paramKey]: e.target.value }));
     };
 
-    const handleModalSave = (value: string) => {
-        if (modalState.paramId && typeof onParameterChange === 'function') {
-            onParameterChange(id, modalState.paramId, value);
+    const handleHandleParamKeyDown = (e: KeyboardEvent<HTMLInputElement>, param: Parameter): void => {
+        if (e.key === 'Enter') {
+            handleHandleParamSubmit(param);
+        } else if (e.key === 'Escape') {
+            handleHandleParamCancel(param);
         }
-        closeModal();
+        e.stopPropagation();
     };
+
+    const handleHandleParamSubmit = (param: Parameter): void => {
+        const paramKey = `${id}-${param.id}`;
+        const trimmedValue = editingHandleValues[paramKey]?.trim() || '';
+        const finalValue = trimmedValue || param.id; // placeholder를 key(param.id)로 설정
+
+        if (finalValue !== param.name && onParameterNameChange) {
+            // name을 변경 (id와 name을 모두 변경)
+            onParameterNameChange(id, param.id, finalValue);
+        }
+
+        setEditingHandleParams(prev => ({ ...prev, [paramKey]: false }));
+    };
+
+    const handleHandleParamCancel = (param: Parameter): void => {
+        const paramKey = `${id}-${param.id}`;
+        setEditingHandleValues(prev => ({
+            ...prev,
+            [paramKey]: (param.name && param.name.toString().trim()) || param.id
+        }));
+        setEditingHandleParams(prev => ({ ...prev, [paramKey]: false }));
+    };
+
+    const handleHandleParamBlur = (param: Parameter): void => {
+        handleHandleParamSubmit(param);
+    };
+
+    // 새로운 파라미터 추가 함수
+    const handleAddCustomParameter = (): void => {
+        if (isPreview || !onParameterAdd) return;
+
+        // 임의의 10자리 값 생성
+        const randomSuffix = Math.random().toString(36).substring(2, 12).padEnd(10, '0');
+        const uniqueId = `key_${randomSuffix}`;
+
+        const newParameter: Parameter = {
+            id: uniqueId,
+            name: "**kwargs",
+            type: "STR",
+            value: "value",
+            handle_id: true,
+            is_added: true
+        };
+
+        onParameterAdd(id, newParameter);
+    };    // 파라미터 삭제 함수
+    const handleDeleteParameter = (paramId: string): void => {
+        if (isPreview || !onParameterDelete) return;
+        onParameterDelete(id, paramId);
+    };
+
+    const validationMessage = '최대 64자, 영문 대소문자(a-z, A-Z), 숫자(0-9), 언더스코어(_)';
 
     const handleToolNameChange = (e: React.ChangeEvent<HTMLSelectElement> | React.ChangeEvent<HTMLInputElement>, paramId: string) => {
         const originalValue = e.target.value;
@@ -280,6 +327,8 @@ const Node: React.FC<NodeProps> = ({
     const renderParameter = (param: Parameter) => {
         const paramKey = `${id}-${param.id}`;
         const isApiParam = param.is_api && param.api_name;
+        const isHandleParam = param.handle_id === true;
+        const isEditingHandle = editingHandleParams[paramKey] || false;
 
         // API 기반 파라미터인 경우 API 옵션 또는 단일 값을 사용, 아니면 기본 옵션 사용
         let effectiveOptions = param.options || [];
@@ -312,7 +361,47 @@ const Node: React.FC<NodeProps> = ({
                             )}
                         </div>
                     )}
-                    {param.name}
+                    {isHandleParam ? (
+                        // handle_id가 true인 경우 클릭으로 편집 가능한 name
+                        isEditingHandle ? (
+                            <input
+                                type="text"
+                                value={editingHandleValues[paramKey] || ''}
+                                onChange={(e) => handleHandleParamChange(e, param)}
+                                onKeyDown={(e) => handleHandleParamKeyDown(e, param)}
+                                onBlur={() => handleHandleParamBlur(param)}
+                                onMouseDown={(e) => {
+                                    e.stopPropagation();
+                                }}
+                                onClick={(e) => {
+                                    e.stopPropagation();
+                                }}
+                                onFocus={(e) => {
+                                    e.stopPropagation();
+                                    if (onClearSelection) {
+                                        onClearSelection();
+                                    }
+                                }}
+                                onDragStart={(e) => {
+                                    e.preventDefault();
+                                    e.stopPropagation();
+                                }}
+                                draggable={false}
+                                className={styles.nameInput}
+                                autoFocus
+                            />
+                        ) : (
+                            <span
+                                onClick={() => handleHandleParamClick(param)}
+                                className={styles.nodeName}
+                                style={{ cursor: isPreview ? 'default' : 'pointer' }}
+                            >
+                                {param.name && param.name.toString().trim() ? param.name : param.id}
+                            </span>
+                        )
+                    ) : (
+                        param.name
+                    )}
                     {isApiParam && (
                         <button
                             className={`${styles.refreshButton} ${isLoadingOptions ? styles.loading : ''}`}
@@ -327,8 +416,49 @@ const Node: React.FC<NodeProps> = ({
                             <LuRefreshCw />
                         </button>
                     )}
+                    {param.is_added && !isPreview && onParameterDelete && (
+                        <button
+                            className={styles.deleteParameterButton}
+                            onClick={(e) => {
+                                e.stopPropagation();
+                                handleDeleteParameter(param.id);
+                            }}
+                            type="button"
+                            title="Delete parameter"
+                        >
+                            <LuX />
+                        </button>
+                    )}
                 </span>
-                {shouldRenderAsInput ? (
+                {isHandleParam ? (
+                    // handle_id가 true인 경우에는 일반 파라미터 value 렌더링
+                    <input
+                        type="text"
+                        value={param.value || ''}
+                        onChange={(e) => handleParamValueChange(e, param.id)}
+                        onMouseDown={(e) => {
+                            e.stopPropagation();
+                        }}
+                        onClick={(e) => {
+                            e.stopPropagation();
+                        }}
+                        onFocus={(e) => {
+                            e.stopPropagation();
+                            if (onClearSelection) {
+                                onClearSelection();
+                            }
+                        }}
+                        onKeyDown={(e) => {
+                            e.stopPropagation();
+                        }}
+                        onDragStart={(e) => {
+                            e.preventDefault();
+                            e.stopPropagation();
+                        }}
+                        draggable={false}
+                        className={`${styles.paramInput} paramInput`}
+                    />
+                ) : shouldRenderAsInput ? (
                     // API에서 단일 값을 로드한 경우 input으로 렌더링
                     <input
                         type="text"
@@ -354,6 +484,11 @@ const Node: React.FC<NodeProps> = ({
                             // Prevent keyboard event propagation
                             e.stopPropagation();
                         }}
+                        onDragStart={(e) => {
+                            e.preventDefault();
+                            e.stopPropagation();
+                        }}
+                        draggable={false}
                         className={`${styles.paramInput} paramInput`}
                         placeholder={apiSingleValue ? `Default: ${apiSingleValue}` : ''}
                     />
@@ -396,6 +531,11 @@ const Node: React.FC<NodeProps> = ({
                             // Prevent keyboard event propagation
                             e.stopPropagation();
                         }}
+                        onDragStart={(e) => {
+                            e.preventDefault();
+                            e.stopPropagation();
+                        }}
+                        draggable={false}
                         className={`${styles.paramSelect} paramSelect`}
                         disabled={isLoadingOptions}
                     >
@@ -447,6 +587,11 @@ const Node: React.FC<NodeProps> = ({
                             // Prevent keyboard event propagation
                             e.stopPropagation();
                         }}
+                        onDragStart={(e) => {
+                            e.preventDefault();
+                            e.stopPropagation();
+                        }}
+                        draggable={false}
                         className={`${styles.paramSelect} paramSelect`}
                     >
                         <option value="" disabled>-- Select --</option>
@@ -477,6 +622,11 @@ const Node: React.FC<NodeProps> = ({
                             onKeyDown={(e) => {
                                 e.stopPropagation();
                             }}
+                            onDragStart={(e) => {
+                                e.preventDefault();
+                                e.stopPropagation();
+                            }}
+                            draggable={false}
                             className={`${styles.paramInput} paramInput ${error ? styles.inputError : ''}`}
                             step={param.step}
                             min={param.min}
@@ -509,6 +659,11 @@ const Node: React.FC<NodeProps> = ({
                             onKeyDown={(e) => {
                                 e.stopPropagation();
                             }}
+                            onDragStart={(e) => {
+                                e.preventDefault();
+                                e.stopPropagation();
+                            }}
+                            draggable={false}
                             className={`${styles.paramInput} paramInput`}
                             readOnly
                             placeholder="Click expand button to edit..."
@@ -517,7 +672,9 @@ const Node: React.FC<NodeProps> = ({
                             className={styles.expandButton}
                             onClick={(e) => {
                                 e.stopPropagation();
-                                openModal(param);
+                                if (onOpenNodeModal) {
+                                    onOpenNodeModal(id, param.id, param.name, String(param.value || ''));
+                                }
                             }}
                             type="button"
                             title="Expand to edit"
@@ -550,6 +707,11 @@ const Node: React.FC<NodeProps> = ({
                             // Prevent keyboard event propagation (backspace, delete, etc.)
                             e.stopPropagation();
                         }}
+                        onDragStart={(e) => {
+                            e.preventDefault();
+                            e.stopPropagation();
+                        }}
+                        draggable={false}
                         className={`${styles.paramInput} paramInput`}
                         step={param.step}
                         min={param.min}
@@ -562,8 +724,28 @@ const Node: React.FC<NodeProps> = ({
 
     const handleMouseDown = (e: React.MouseEvent): void => {
         if (isPreview) return; // Disable drag in preview mode
+        
+        // 예측 노드인 경우 클릭 시 실제 노드로 변환하고 자동 연결
+        if (isPredicted && onPredictedNodeClick) {
+            e.stopPropagation();
+            onPredictedNodeClick(data, position);
+            return;
+        }
+        
         e.stopPropagation();
         onNodeMouseDown(e, id);
+    };
+
+    const handleMouseEnter = (): void => {
+        if (isPredicted && onPredictedNodeHover) {
+            onPredictedNodeHover(id, true);
+        }
+    };
+
+    const handleMouseLeave = (): void => {
+        if (isPredicted && onPredictedNodeHover) {
+            onPredictedNodeHover(id, false);
+        }
     };
 
     const handleParamValueChange = (e: ChangeEvent<HTMLInputElement | HTMLSelectElement>, paramId: string): void => {
@@ -608,9 +790,16 @@ const Node: React.FC<NodeProps> = ({
     return (
         <>
             <div
-                className={`${styles.node} ${isSelected ? styles.selected : ''} ${isPreview ? 'preview' : ''}`}
-                style={{ transform: `translate(${position.x}px, ${position.y}px)` }}
+                className={`${styles.node} ${isSelected ? styles.selected : ''} ${isPreview ? 'preview' : ''} ${isPredicted ? styles.predicted : ''}`}
+                style={{ 
+                    transform: `translate(${position.x}px, ${position.y}px)`,
+                    opacity: isPredicted ? predictedOpacity : 1,
+                    pointerEvents: isPredicted ? 'auto' : 'auto',
+                    cursor: isPredicted ? 'pointer' : 'default'
+                }}
                 onMouseDown={handleMouseDown}
+                onMouseEnter={handleMouseEnter}
+                onMouseLeave={handleMouseLeave}
             >
                 <div className={styles.header}>
                     {isEditingName ? (
@@ -629,6 +818,11 @@ const Node: React.FC<NodeProps> = ({
                             onFocus={(e) => {
                                 e.stopPropagation();
                             }}
+                            onDragStart={(e) => {
+                                e.preventDefault();
+                                e.stopPropagation();
+                            }}
+                            draggable={false}
                             className={styles.nameInput}
                             autoFocus
                         />
@@ -663,7 +857,7 @@ const Node: React.FC<NodeProps> = ({
                                                 <div
                                                     ref={(el) => registerPortRef && registerPortRef(id, portData.id, 'input', el)}
                                                     className={portClasses}
-                                                    onMouseDown={isPreview ? undefined : (e) => {
+                                                    onMouseDown={isPreview || isPredicted ? undefined : (e) => {
                                                         e.stopPropagation();
                                                         onPortMouseDown({
                                                             nodeId: id,
@@ -671,16 +865,16 @@ const Node: React.FC<NodeProps> = ({
                                                             portType: 'input',
                                                             isMulti: portData.multi,
                                                             type: portData.type
-                                                        });
+                                                        }, e);
                                                     }}
-                                                    onMouseUp={isPreview ? undefined : (e) => {
+                                                    onMouseUp={isPreview || isPredicted ? undefined : (e) => {
                                                         e.stopPropagation();
                                                         onPortMouseUp({
                                                             nodeId: id,
                                                             portId: portData.id,
                                                             portType: 'input',
                                                             type: portData.type
-                                                        });
+                                                        }, e);
                                                     }}
                                                 >
                                                     {portData.type}
@@ -710,7 +904,7 @@ const Node: React.FC<NodeProps> = ({
                                                 <div
                                                     ref={(el) => registerPortRef && registerPortRef(id, portData.id, 'output', el)}
                                                     className={portClasses}
-                                                    onMouseDown={isPreview ? undefined : (e) => {
+                                                    onMouseDown={isPreview || isPredicted ? undefined : (e) => {
                                                         e.stopPropagation();
                                                         onPortMouseDown({
                                                             nodeId: id,
@@ -718,16 +912,16 @@ const Node: React.FC<NodeProps> = ({
                                                             portType: 'output',
                                                             isMulti: portData.multi,
                                                             type: portData.type
-                                                        });
+                                                        }, e);
                                                     }}
-                                                    onMouseUp={isPreview ? undefined : (e) => {
+                                                    onMouseUp={isPreview || isPredicted ? undefined : (e) => {
                                                         e.stopPropagation();
                                                         onPortMouseUp({
                                                             nodeId: id,
                                                             portId: portData.id,
                                                             portType: 'output',
                                                             type: portData.type
-                                                        });
+                                                        }, e);
                                                     }}
                                                 >
                                                     {portData.type}
@@ -739,11 +933,26 @@ const Node: React.FC<NodeProps> = ({
                             )}
                         </div>
                     )}
-                    {hasParams && (
+                    {hasParams && !isPredicted && (
                         <>
                             {hasIO && <div className={styles.divider}></div>}
                             <div className={styles.paramSection}>
-                                <div className={styles.sectionHeader}>PARAMETER</div>
+                                <div className={styles.sectionHeader}>
+                                    <span>PARAMETER</span>
+                                    {!isPreview && onParameterAdd && (
+                                        <button
+                                            className={styles.addParameterButton}
+                                            onClick={(e) => {
+                                                e.stopPropagation();
+                                                handleAddCustomParameter();
+                                            }}
+                                            type="button"
+                                            title="Add custom parameter"
+                                        >
+                                            <LuPlus />
+                                        </button>
+                                    )}
+                                </div>
                                 {basicParameters.map(param => renderParameter(param))}
                                 {hasAdvancedParams && (
                                     <div className={styles.advancedParams}>
@@ -758,13 +967,6 @@ const Node: React.FC<NodeProps> = ({
                     )}
                 </div>
             </div>
-            <NodeModal
-                isOpen={modalState.isOpen}
-                onClose={closeModal}
-                onSave={handleModalSave}
-                parameterName={modalState.paramName}
-                initialValue={modalState.currentValue}
-            />
         </>
     );
 };
