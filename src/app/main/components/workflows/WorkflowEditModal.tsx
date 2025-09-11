@@ -6,7 +6,7 @@ import { updateWorkflow } from '@/app/api/workflow/workflowAPI';
 import { getGroupAvailableGroups } from '@/app/api/authAPI';
 import { useAuth } from '@/app/_common/components/CookieProvider';
 import { Workflow } from '@/app/main/types/index';
-import { getDeployStatus, toggleDeployStatus } from '@/app/api/workflow/deploy';
+import { getDeployStatus } from '@/app/api/workflow/deploy';
 
 interface WorkflowEditModalProps {
     workflow: Workflow;
@@ -80,17 +80,18 @@ const WorkflowEditModal: React.FC<WorkflowEditModalProps> = ({
 
             const updateDict = {
                 is_shared: isShared,
-                share_group: isShared ? shareGroup || null : null
+                share_group: isShared ? shareGroup || null : null,
+                enable_deploy: toggleDeploy
             };
 
             await updateWorkflow(workflow.name, updateDict);
-            await toggleDeployStatus(workflow.name, toggleDeploy);
+            // await toggleDeployStatus(workflow.name, toggleDeploy);
 
-            // 업데이트된 워크플로우 정보를 부모 컴포넌트에 전달
             const updatedWorkflow = {
                 ...workflow,
                 is_shared: isShared,
-                share_group: isShared ? shareGroup || null : null
+                share_group: isShared ? shareGroup || null : null,
+                enable_deploy: toggleDeploy
             };
 
             const updatedDeploy = {[workflow.name]: toggleDeploy};
