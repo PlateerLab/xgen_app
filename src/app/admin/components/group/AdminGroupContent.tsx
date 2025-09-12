@@ -7,7 +7,7 @@ import { removeUserGroup } from '@/app/admin/api/users';
 import { devLog } from '@/app/_common/utils/logger';
 import { showSuccessToastKo, showErrorToastKo, showValidationErrorToastKo, showDeleteConfirmToastKo } from '@/app/_common/utils/toastUtilsKo';
 import styles from '@/app/admin/assets/AdminGroupContent.module.scss';
-import AdminGroupAddModal from './AdminGroupAddModal';
+import AdminGroupAddModal from '@/app/admin/components/group/AdminGroupAddModal';
 
 interface Group {
     group_name: string;
