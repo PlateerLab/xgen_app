@@ -2,7 +2,7 @@
 import React, { useState, useMemo } from 'react';
 import { useRouter } from 'next/navigation';
 import Image from 'next/image';
-import { SidebarProps } from '@/app/main//types/index';
+import { SidebarProps } from '@/app/main/workflowSection/types/index';
 import styles from '../assets/Sidebar.module.scss';
 import { logout } from '@/app/api/authAPI';
 import { useAuth } from '@/app/_common/components/CookieProvider';
