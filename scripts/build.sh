@@ -11,6 +11,15 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROJECT_ROOT="$(dirname "$SCRIPT_DIR")"
 FRONTEND_DIR="$PROJECT_ROOT/frontend"
 
+# Load .env file if exists (src-tauri/.env)
+ENV_FILE="$PROJECT_ROOT/src-tauri/.env"
+if [ -f "$ENV_FILE" ]; then
+    echo "[INFO] Loading environment from $ENV_FILE"
+    set -a
+    source "$ENV_FILE"
+    set +a
+fi
+
 # 색상 정의
 RED='\033[0;31m'
 GREEN='\033[0;32m'

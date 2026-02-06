@@ -5,8 +5,11 @@
 use std::sync::Arc;
 use tauri::State;
 
-use crate::error::{AppError, Result};
+use crate::error::Result;
 use crate::state::{AppMode, AppState};
+
+/// Default server URL for connected mode
+const DEFAULT_SERVER_URL: &str = "https://xgen-backend-gateway.x2bee.io";
 
 /// Set the application mode
 #[tauri::command(rename_all = "camelCase")]
@@ -15,10 +18,19 @@ pub async fn set_app_mode(
     mode: String,
     server_url: Option<String>,
 ) -> Result<()> {
-    // 현재 모드 확인 (중복 설정 방지)
+    // For connected mode, use provided URL or default
+    let effective_url = if mode == "connected" {
+        Some(server_url
+            .filter(|u| !u.is_empty())
+            .unwrap_or_else(|| DEFAULT_SERVER_URL.to_string()))
+    } else {
+        None
+    };
+
+    // Check if mode is already set (prevent duplicate calls)
     {
         let current_mode = state.app_mode.read().await;
-        let is_same = match (&*current_mode, mode.as_str(), &server_url) {
+        let is_same = match (&*current_mode, mode.as_str(), &effective_url) {
             (AppMode::Standalone, "standalone", _) => true,
             (AppMode::Connected { server_url: current_url }, "connected", Some(new_url)) => {
                 current_url == new_url
@@ -32,7 +44,7 @@ pub async fn set_app_mode(
         }
     }
 
-    log::info!("Setting app mode: {}, server_url: {:?}", mode, server_url);
+    log::info!("Setting app mode: {}, server_url: {:?}", mode, effective_url);
 
     let mut app_mode = state.app_mode.write().await;
 
@@ -42,9 +54,7 @@ pub async fn set_app_mode(
             AppMode::Standalone
         }
         "connected" => {
-            let url = server_url.ok_or_else(|| {
-                AppError::Unknown("server_url required for connected mode".to_string())
-            })?;
+            let url = effective_url.unwrap_or_else(|| DEFAULT_SERVER_URL.to_string());
             log::info!("Switching to Connected mode: {}", url);
 
             // Store gateway URL
@@ -54,7 +64,8 @@ pub async fn set_app_mode(
             AppMode::Connected { server_url: url }
         }
         _ => {
-            return Err(AppError::Unknown(format!("Invalid mode: {}", mode)));
+            log::warn!("Invalid mode requested: {}, defaulting to standalone", mode);
+            AppMode::Standalone
         }
     };
 

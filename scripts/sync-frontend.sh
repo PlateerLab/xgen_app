@@ -8,7 +8,16 @@ set -e
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROJECT_ROOT="$(dirname "$SCRIPT_DIR")"
 FRONTEND_DIR="$PROJECT_ROOT/frontend"
-FRONTEND_REPO="http://gitlab.x2bee.com/tech-team/ai-team/xgen/xgen-frontend.git"
+FRONTEND_REPO="${FRONTEND_REPO_URL:-https://gitlab.x2bee.com/xgen2.0/xgen-frontend.git}"
+
+# Load .env file if exists (src-tauri/.env)
+ENV_FILE="$PROJECT_ROOT/src-tauri/.env"
+if [ -f "$ENV_FILE" ]; then
+    set -a
+    source "$ENV_FILE"
+    set +a
+fi
+
 BRANCH="${FRONTEND_BRANCH:-main}"
 
 echo "================================================"
@@ -51,6 +60,77 @@ echo "동기화 완료!"
 echo "================================================"
 echo "Commit: $COMMIT_HASH"
 echo "Date: $COMMIT_DATE"
+echo ""
+
+# ================================================
+# Post-sync 패치: Tauri 데스크톱 앱 전용 수정
+# xgen-frontend 원본에서 불필요한 페이지 제거 및 리다이렉트 수정
+# ================================================
+echo "================================================"
+echo "Post-sync 패치 적용"
+echo "================================================"
+
+# 1. mode-select 페이지 제거 (Tauri 앱에서는 환경변수/설정으로 자동 시작)
+if [ -d "$FRONTEND_DIR/src/app/mode-select" ]; then
+    echo "[PATCH] mode-select 페이지 제거"
+    rm -rf "$FRONTEND_DIR/src/app/mode-select"
+fi
+
+# 2. 루트 페이지(page.tsx)에서 mode-select 리다이렉트를 /main으로 변경
+ROOT_PAGE="$FRONTEND_DIR/src/app/page.tsx"
+if [ -f "$ROOT_PAGE" ]; then
+    if grep -q "mode-select" "$ROOT_PAGE"; then
+        echo "[PATCH] page.tsx: mode-select 리다이렉트를 /main으로 변경"
+        sed -i '' "s|/mode-select|/main|g" "$ROOT_PAGE" 2>/dev/null || \
+        sed -i "s|/mode-select|/main|g" "$ROOT_PAGE"
+    fi
+fi
+
+# 3. 로그인 후 리다이렉트: / → /main (mode-select 경유 방지)
+LOGIN_PAGE="$FRONTEND_DIR/src/app/(auth)/login/page.tsx"
+if [ -f "$LOGIN_PAGE" ]; then
+    if grep -q "router.replace('/')" "$LOGIN_PAGE"; then
+        echo "[PATCH] login/page.tsx: 로그인 후 /main으로 리다이렉트"
+        sed -i '' "s|router.replace('/')|router.replace('/main')|g" "$LOGIN_PAGE" 2>/dev/null || \
+        sed -i "s|router.replace('/')|router.replace('/main')|g" "$LOGIN_PAGE"
+    fi
+fi
+
+# 4. next.config.ts에 mode-select → /main 리다이렉트 추가
+NEXT_CONFIG="$FRONTEND_DIR/next.config.ts"
+if [ -f "$NEXT_CONFIG" ]; then
+    if ! grep -q "mode-select" "$NEXT_CONFIG"; then
+        echo "[PATCH] next.config.ts: mode-select → /main 리다이렉트 추가"
+        sed -i '' "s|async rewrites()|async redirects() { return [{ source: '/mode-select', destination: '/main', permanent: true }]; },\n    async rewrites()|" "$NEXT_CONFIG" 2>/dev/null || \
+        sed -i "s|async rewrites()|async redirects() { return [{ source: '/mode-select', destination: '/main', permanent: true }]; },\n    async rewrites()|" "$NEXT_CONFIG"
+    fi
+fi
+
+# 5. ReverseAuthGuard에서 mode-select 제외
+REVERSE_GUARD="$FRONTEND_DIR/src/app/_common/components/authGuard/ReverseAuthGuard.tsx"
+if [ -f "$REVERSE_GUARD" ]; then
+    if ! grep -q "mode-select" "$REVERSE_GUARD"; then
+        echo "[PATCH] ReverseAuthGuard.tsx: mode-select 경로 필터링 추가"
+        sed -i '' "s|!previousPage.includes('/signup')|!previousPage.includes('/signup') \&\& !previousPage.includes('/mode-select')|g" "$REVERSE_GUARD" 2>/dev/null || \
+        sed -i "s|!previousPage.includes('/signup')|!previousPage.includes('/signup') \&\& !previousPage.includes('/mode-select')|g" "$REVERSE_GUARD"
+    fi
+fi
+
+# 6. API 클라이언트 파일 오버레이 (Tauri Connected 모드 인증 수정)
+PATCHES_DIR="$PROJECT_ROOT/patches"
+for PATCH_FILE in \
+    "api/core/TauriApiClient.ts" \
+    "api/core/createApiClient.ts" \
+    "api/helper/apiClient.js"; do
+    SRC="$PATCHES_DIR/$PATCH_FILE"
+    DST="$FRONTEND_DIR/src/app/_common/$PATCH_FILE"
+    if [ -f "$SRC" ]; then
+        echo "[PATCH] $PATCH_FILE 패치 적용"
+        cp "$SRC" "$DST"
+    fi
+done
+
+echo "[DONE] Post-sync 패치 완료"
 echo ""
 
 # API 추상화 레이어 확인

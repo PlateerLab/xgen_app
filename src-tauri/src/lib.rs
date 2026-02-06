@@ -20,57 +20,89 @@ use state::AppState;
 use std::sync::Arc;
 use tauri::Manager;
 
-/// Auto-initialize app mode from saved settings
+/// Default server URL for connected mode
+const DEFAULT_SERVER_URL: &str = "https://xgen-backend-gateway.x2bee.io";
+
+/// Auto-initialize app mode from environment variables or saved settings
+/// Priority: ENV > saved settings > default (standalone)
 async fn auto_init_app_mode(app: &tauri::AppHandle) -> Result<(), String> {
+    use std::env;
     use std::fs;
     use tauri::Manager;
 
-    // Get config directory
-    let config_dir = app
-        .path()
-        .app_config_dir()
-        .map_err(|e| format!("Failed to get config dir: {}", e))?;
+    // 1. Check environment variables first (highest priority)
+    let env_mode = env::var("XGEN_APP_MODE").ok();
+    let env_server_url = env::var("XGEN_SERVER_URL").ok();
 
-    let config_path = config_dir.join("settings.json");
-
-    // Check if settings file exists
-    if !config_path.exists() {
-        log::info!("No settings file found, using default Standalone mode");
-        return Ok(());
+    if let Some(mode) = &env_mode {
+        log::info!("Using app mode from environment: XGEN_APP_MODE={}", mode);
     }
 
-    // Read and parse settings
-    let content = fs::read_to_string(&config_path)
-        .map_err(|e| format!("Failed to read settings: {}", e))?;
-
-    let settings: serde_json::Value = serde_json::from_str(&content)
-        .map_err(|e| format!("Failed to parse settings: {}", e))?;
-
-    // Get last mode and server URL
-    let last_mode = settings.get("lastMode")
-        .and_then(|m| m.as_str())
-        .unwrap_or("standalone");
-
-    let server_url = settings.get("serverUrl")
-        .and_then(|u| u.as_str())
-        .map(|s| s.to_string());
-
-    // Set app mode based on saved settings
-    if last_mode == "connected" {
-        if let Some(url) = server_url {
-            log::info!("Auto-initializing app mode: Connected to {}", url);
-
-            let state = app.state::<Arc<AppState>>();
-            let mut mode = state.app_mode.write().await;
-            *mode = state::AppMode::Connected { server_url: url.clone() };
-
-            let mut gateway = state.gateway_url.write().await;
-            *gateway = Some(url);
+    // Determine final mode and server URL
+    let (final_mode, final_server_url): (String, Option<String>) = if let Some(mode) = env_mode {
+        // Environment variable takes priority
+        let server_url = if mode == "connected" {
+            Some(env_server_url.unwrap_or_else(|| DEFAULT_SERVER_URL.to_string()))
         } else {
-            log::warn!("Connected mode saved but no server URL found, using Standalone");
+            None
+        };
+        (mode, server_url)
+    } else {
+        // 2. Fall back to saved settings
+        let config_dir = app
+            .path()
+            .app_config_dir()
+            .map_err(|e| format!("Failed to get config dir: {}", e))?;
+
+        let config_path = config_dir.join("settings.json");
+
+        if config_path.exists() {
+            let content = fs::read_to_string(&config_path)
+                .map_err(|e| format!("Failed to read settings: {}", e))?;
+
+            let settings: serde_json::Value = serde_json::from_str(&content)
+                .map_err(|e| format!("Failed to parse settings: {}", e))?;
+
+            let last_mode = settings.get("lastMode")
+                .and_then(|m| m.as_str())
+                .unwrap_or("standalone")
+                .to_string();
+
+            let server_url = settings.get("serverUrl")
+                .and_then(|u| u.as_str())
+                .map(|s| s.to_string())
+                .or_else(|| {
+                    if last_mode == "connected" {
+                        Some(DEFAULT_SERVER_URL.to_string())
+                    } else {
+                        None
+                    }
+                });
+
+            (last_mode, server_url)
+        } else {
+            log::info!("No settings file found, using default Standalone mode");
+            ("standalone".to_string(), None)
         }
+    };
+
+    // Apply the mode
+    let state = app.state::<Arc<AppState>>();
+
+    if final_mode == "connected" {
+        let url = final_server_url.unwrap_or_else(|| DEFAULT_SERVER_URL.to_string());
+        log::info!("Auto-initializing app mode: Connected to {}", url);
+
+        let mut mode = state.app_mode.write().await;
+        *mode = state::AppMode::Connected { server_url: url.clone() };
+
+        let mut gateway = state.gateway_url.write().await;
+        *gateway = Some(url);
     } else {
         log::info!("Auto-initializing app mode: Standalone");
+        // Already default, but be explicit
+        let mut mode = state.app_mode.write().await;
+        *mode = state::AppMode::Standalone;
     }
 
     Ok(())
@@ -199,13 +231,30 @@ pub fn run() {
                 );
             });
 
-            // Auto-initialize app mode from saved settings (must be first)
+            // Auto-initialize app mode from saved settings (must complete before window opens)
             let app_handle_mode = app.handle().clone();
-            tauri::async_runtime::spawn(async move {
+            tauri::async_runtime::block_on(async move {
                 if let Err(e) = auto_init_app_mode(&app_handle_mode).await {
                     log::warn!("Failed to auto-init app mode: {}", e);
                 }
             });
+
+            // Determine initial path based on initialized mode and redirect window
+            let initial_path = {
+                let app_state = app.state::<Arc<AppState>>();
+                let mode = tauri::async_runtime::block_on(app_state.app_mode.read());
+                match &*mode {
+                    state::AppMode::Connected { .. } => "/login",
+                    _ => "/main",
+                }
+            };
+            log::info!("Auto-navigating to: {}", initial_path);
+
+            // Redirect the config-defined window to the correct page via JS
+            if let Some(window) = app.get_webview_window("main") {
+                let js = format!("window.location.replace('{}')", initial_path);
+                let _ = window.eval(&js);
+            }
 
             // Auto-start tunnel if local LLM is configured
             let app_handle_tunnel = app.handle().clone();
