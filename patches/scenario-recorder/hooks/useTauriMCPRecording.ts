@@ -255,14 +255,18 @@ export function useTauriMCPRecording(
     // 캡처 스크립트 주입
     const injectCaptureScript = useCallback(async () => {
         try {
-            await browserManager.runCode(INJECT_CODE);
-            console.log('[TauriMCPRecording] Capture script injected');
+            const result = await browserManager.runCode(INJECT_CODE);
+            console.log('[TauriMCPRecording] Capture script injected:', result.success, result.data);
+
+            // 주입 확인
+            const check = await browserManager.evaluate('typeof window.__XGEN_RECORDER');
+            console.log('[TauriMCPRecording] __XGEN_RECORDER check:', check.data);
         } catch (err) {
             console.warn('[TauriMCPRecording] Failed to inject capture script:', err);
         }
     }, []);
 
-    // 폴링 루프: 액션 수집 + 스크린샷 + URL 변경 감지
+    // 폴링 루프: 액션 수집 + URL 변경 감지
     const startPolling = useCallback(() => {
         stopPolling();
 
@@ -275,13 +279,24 @@ export function useTauriMCPRecording(
                     'window.__XGEN_RECORDER ? window.__XGEN_RECORDER.getActions() : "[]"'
                 );
 
-                if (actionsResult.success) {
-                    // Rust IPC는 { success, data } 형식으로 반환
-                    const rawText = typeof actionsResult.data === 'string'
-                        ? actionsResult.data
-                        : '[]';
-                    try {
-                        const events = JSON.parse(rawText);
+                if (actionsResult.success && actionsResult.data != null) {
+                    // BrowserManager.evaluate()가 ### Result 접두사 제거 + JSON.parse를 수행하므로
+                    // data는 string일 수도 있고, 이미 파싱된 배열일 수도 있음
+                    let events: any[] | null = null;
+
+                    if (typeof actionsResult.data === 'string') {
+                        try {
+                            const parsed = JSON.parse(actionsResult.data);
+                            events = Array.isArray(parsed) ? parsed : null;
+                        } catch {
+                            // JSON 파싱 실패 — 빈 배열로 처리
+                        }
+                    } else if (Array.isArray(actionsResult.data)) {
+                        events = actionsResult.data;
+                    }
+
+                    if (events && events.length > 0) {
+                        console.log(`[TauriMCPRecording] Got ${events.length} new events`);
                         for (const event of events) {
                             if (event.type === 'action' && event.action) {
                                 const a = event.action;
@@ -303,35 +318,27 @@ export function useTauriMCPRecording(
                                 onNavigate?.(event.url);
                             }
                         }
-                    } catch (parseErr) {
-                        // JSON 파싱 실패 무시
                     }
                 }
 
                 // 2. URL 변경 감지 → 캡처 스크립트 재주입
                 const urlResult = await browserManager.evaluate('window.location.href');
-                if (urlResult.success) {
+                if (urlResult.success && urlResult.data) {
                     const newUrl = typeof urlResult.data === 'string'
                         ? urlResult.data.replace(/^"|"$/g, '')
-                        : '';
+                        : String(urlResult.data);
                     if (newUrl && newUrl !== lastUrlRef.current) {
+                        console.log(`[TauriMCPRecording] URL changed: ${lastUrlRef.current} → ${newUrl}`);
                         lastUrlRef.current = newUrl;
                         setCurrentUrl(newUrl);
                         // 페이지 전환 시 재주입
                         await injectCaptureScript();
                     }
                 }
-
-                // 3. 스크린샷 갱신
-                const ssResult = await browserManager.takeScreenshot();
-                if (ssResult.success && ssResult.data) {
-                    // Rust IPC는 base64 문자열을 data 필드로 직접 반환
-                    setScreenshot(`data:image/png;base64,${ssResult.data}`);
-                }
             } catch (err) {
                 console.warn('[TauriMCPRecording] Polling error:', err);
             }
-        }, 2500);
+        }, 3000);
     }, [stopPolling, injectCaptureScript, onAction, onNavigate]);
 
     // cleanup on unmount

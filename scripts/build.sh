@@ -81,7 +81,7 @@ TAURI_REMOTE_DOMAIN=$(echo "$TAURI_DEV_URL" | sed -E 's|^https?://([^:/]+).*|\1|
 echo "[INFO] Extracted domain: $TAURI_REMOTE_DOMAIN"
 
 # tauri.conf.json 환경변수 치환
-if grep -q "\$TAURI_DEV_URL\|\$TAURI_REMOTE_DOMAIN" "$TAURI_CONF"; then
+if grep -q '\$TAURI_DEV_URL' "$TAURI_CONF" || grep -q '\$TAURI_REMOTE_DOMAIN' "$TAURI_CONF"; then
     echo "[INFO] Substituting environment variables in tauri.conf.json"
     echo "  - TAURI_DEV_URL: $TAURI_DEV_URL"
     echo "  - TAURI_REMOTE_DOMAIN: $TAURI_REMOTE_DOMAIN"
