@@ -43,9 +43,33 @@ const CAPTURE_SCRIPT_BODY = `
         paused: false,
         actions: [],
         lastCollectedIndex: 0,
+        STORAGE_KEY: '__XGEN_RECORDER_PENDING',
 
         init: function() {
+            this.restoreFromStorage();
             this.attachEventListeners();
+        },
+
+        restoreFromStorage: function() {
+            try {
+                var saved = sessionStorage.getItem(this.STORAGE_KEY);
+                if (saved) {
+                    sessionStorage.removeItem(this.STORAGE_KEY);
+                    var pending = JSON.parse(saved);
+                    if (Array.isArray(pending) && pending.length > 0) {
+                        this.actions = pending.concat(this.actions);
+                    }
+                }
+            } catch(e) {}
+        },
+
+        saveToStorage: function() {
+            try {
+                var uncollected = this.actions.slice(this.lastCollectedIndex);
+                if (uncollected.length > 0) {
+                    sessionStorage.setItem(this.STORAGE_KEY, JSON.stringify(uncollected));
+                }
+            } catch(e) {}
         },
 
         attachEventListeners: function() {
@@ -80,6 +104,10 @@ const CAPTURE_SCRIPT_BODY = `
                     }
                 }
             }, true);
+
+            window.addEventListener('beforeunload', function() {
+                XGEN_RECORDER.saveToStorage();
+            });
 
             var originalPushState = history.pushState;
             var originalReplaceState = history.replaceState;
@@ -399,7 +427,7 @@ export function useTauriMCPRecording(
             } catch (err) {
                 console.warn('[TauriMCPRecording] Polling error:', err);
             }
-        }, 1500);
+        }, 800);
     }, [stopPolling, collectActions, injectCaptureScript]);
 
     // cleanup on unmount
