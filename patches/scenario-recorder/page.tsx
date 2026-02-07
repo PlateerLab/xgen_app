@@ -17,15 +17,11 @@ import {
     FiCopy,
     FiDownload,
     FiUpload,
-    FiEye,
-    FiEyeOff,
     FiTarget,
     FiGlobe,
     FiExternalLink,
     FiMonitor,
 } from 'react-icons/fi';
-import BrowserPreview from './components/BrowserPreview';
-import TauriBrowserPreview from './components/TauriBrowserPreview';
 import ActionList from './components/ActionList';
 import ActionEditor from './components/ActionEditor';
 import ScenarioList from './components/ScenarioList';
@@ -75,7 +71,6 @@ const ScenarioRecorderPage: React.FC = () => {
 
     // UI state
     const [activePanel, setActivePanel] = useState<'actions' | 'scenarios' | 'logs'>('actions');
-    const [showBrowserPreview, setShowBrowserPreview] = useState(true);
     const [showSaveModal, setShowSaveModal] = useState(false);
     const [showExecuteModal, setShowExecuteModal] = useState(false);
     const [executeScenarioInfo, setExecuteScenarioInfo] = useState<{ id: string; name: string } | null>(null);
@@ -179,7 +174,6 @@ const ScenarioRecorderPage: React.FC = () => {
         isOpen: isTauriMCPOpen,
         isRecording: isTauriMCPRecording,
         currentUrl: tauriMCPUrl,
-        screenshot: tauriMCPScreenshot,
         startRecording: startTauriMCPRecording,
         stopRecording: stopTauriMCPRecording,
         pauseRecording: pauseTauriMCPRecording,
@@ -877,82 +871,6 @@ const ScenarioRecorderPage: React.FC = () => {
 
             {/* Main Content */}
             <main className={styles.main}>
-                {/* Left Panel - Browser Preview */}
-                {showBrowserPreview && (
-                    <div className={styles.browserPanel}>
-                        <div className={styles.panelHeader}>
-                            <h2>
-                                {recordingMode === 'tauri-mcp'
-                                    ? 'Local Browser Preview'
-                                    : recordingMode === 'popup'
-                                        ? 'Recording Info'
-                                        : 'Browser Preview'}
-                            </h2>
-                            <button
-                                className={styles.toggleButton}
-                                onClick={() => setShowBrowserPreview(false)}
-                            >
-                                <FiEyeOff />
-                            </button>
-                        </div>
-                        {recordingMode === 'tauri-mcp' ? (
-                            <TauriBrowserPreview
-                                screenshot={tauriMCPScreenshot}
-                                currentUrl={tauriMCPUrl}
-                                isRecording={isTauriMCPRecording}
-                            />
-                        ) : recordingMode === 'popup' ? (
-                            <div className={styles.popupModeInfo}>
-                                <div className={styles.infoCard}>
-                                    <FiExternalLink className={styles.infoIcon} />
-                                    <h3>Popup Recording Mode</h3>
-                                    <p>
-                                        녹화를 시작하면 새 브라우저 창이 열립니다.
-                                        해당 창에서 수행하는 모든 클릭, 입력 액션이 자동으로 캡처됩니다.
-                                    </p>
-                                    {isPopupOpen && (
-                                        <div className={styles.popupActiveStatus}>
-                                            <span className={styles.statusDot} />
-                                            <span>Recording window is active</span>
-                                        </div>
-                                    )}
-                                    <ul className={styles.infoList}>
-                                        <li>클릭, 입력, 선택 이벤트 자동 캡처</li>
-                                        <li>실시간 셀렉터 생성 및 대안 제시</li>
-                                        <li>액션별 값 타입 설정 (고정값, Excel 컬럼, 변수)</li>
-                                        <li>녹화 중 일시정지/재개 가능</li>
-                                    </ul>
-                                    {!isPopupOpen && startUrl && (
-                                        <button
-                                            className={styles.quickStartButton}
-                                            onClick={handleStartRecording}
-                                        >
-                                            <FiPlay />
-                                            Start Recording: {startUrl.substring(0, 30)}...
-                                        </button>
-                                    )}
-                                </div>
-                            </div>
-                        ) : (
-                            <BrowserPreview
-                                mcpSessionId={mcpSessionId}
-                                currentUrl={currentUrl}
-                                onUrlChange={setCurrentUrl}
-                                isRecording={isRecording}
-                            />
-                        )}
-                    </div>
-                )}
-
-                {!showBrowserPreview && (
-                    <button
-                        className={styles.showBrowserButton}
-                        onClick={() => setShowBrowserPreview(true)}
-                    >
-                        <FiEye />
-                    </button>
-                )}
-
                 {/* Center Panel - Actions or Scenarios */}
                 <div className={styles.centerPanel}>
                     <div className={styles.panelTabs}>
