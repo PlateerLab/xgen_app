@@ -243,6 +243,7 @@ export function useTauriMCPRecording(
     const pollingRef = useRef<NodeJS.Timeout | null>(null);
     const lastUrlRef = useRef<string | null>(null);
     const isPausedRef = useRef(false);
+    const isStoppingRef = useRef(false);
 
     // 폴링 정리
     const stopPolling = useCallback(() => {
@@ -251,6 +252,59 @@ export function useTauriMCPRecording(
             pollingRef.current = null;
         }
     }, []);
+
+    // 액션 수집 헬퍼 — 폴링 루프와 stopRecording 양쪽에서 사용
+    const collectActions = useCallback(async () => {
+        try {
+            const actionsResult = await browserManager.evaluate(
+                'window.__XGEN_RECORDER ? window.__XGEN_RECORDER.getActions() : "[]"'
+            );
+
+            if (actionsResult.success && actionsResult.data != null) {
+                let events: any[] | null = null;
+
+                if (typeof actionsResult.data === 'string') {
+                    try {
+                        const parsed = JSON.parse(actionsResult.data);
+                        events = Array.isArray(parsed) ? parsed : null;
+                    } catch {
+                        // JSON 파싱 실패
+                    }
+                } else if (Array.isArray(actionsResult.data)) {
+                    events = actionsResult.data;
+                }
+
+                if (events && events.length > 0) {
+                    console.log(`[TauriMCPRecording] Got ${events.length} new events`);
+                    for (const event of events) {
+                        if (event.type === 'action' && event.action) {
+                            const a = event.action;
+                            onAction?.({
+                                action_id: `action_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`,
+                                type: a.type === 'input' ? 'type' : a.type,
+                                selector: a.selector,
+                                selector_alternatives: a.selectorAlternatives || [],
+                                value: a.value,
+                                value_type: 'literal',
+                                timestamp: new Date(a.timestamp).toISOString(),
+                                element_tag: a.metadata?.tag,
+                                element_text: a.metadata?.text,
+                                wait_after: 0,
+                                only_if_confirmed: false,
+                            });
+                        } else if (event.type === 'navigate' && event.url) {
+                            setCurrentUrl(event.url);
+                            onNavigate?.(event.url);
+                        }
+                    }
+                    return events.length;
+                }
+            }
+        } catch (err) {
+            console.warn('[TauriMCPRecording] collectActions error:', err);
+        }
+        return 0;
+    }, [onAction, onNavigate]);
 
     // 캡처 스크립트 주입
     const injectCaptureScript = useCallback(async () => {
@@ -275,51 +329,7 @@ export function useTauriMCPRecording(
 
             try {
                 // 1. 새 액션 수집
-                const actionsResult = await browserManager.evaluate(
-                    'window.__XGEN_RECORDER ? window.__XGEN_RECORDER.getActions() : "[]"'
-                );
-
-                if (actionsResult.success && actionsResult.data != null) {
-                    // BrowserManager.evaluate()가 ### Result 접두사 제거 + JSON.parse를 수행하므로
-                    // data는 string일 수도 있고, 이미 파싱된 배열일 수도 있음
-                    let events: any[] | null = null;
-
-                    if (typeof actionsResult.data === 'string') {
-                        try {
-                            const parsed = JSON.parse(actionsResult.data);
-                            events = Array.isArray(parsed) ? parsed : null;
-                        } catch {
-                            // JSON 파싱 실패 — 빈 배열로 처리
-                        }
-                    } else if (Array.isArray(actionsResult.data)) {
-                        events = actionsResult.data;
-                    }
-
-                    if (events && events.length > 0) {
-                        console.log(`[TauriMCPRecording] Got ${events.length} new events`);
-                        for (const event of events) {
-                            if (event.type === 'action' && event.action) {
-                                const a = event.action;
-                                onAction?.({
-                                    action_id: `action_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`,
-                                    type: a.type === 'input' ? 'type' : a.type,
-                                    selector: a.selector,
-                                    selector_alternatives: a.selectorAlternatives || [],
-                                    value: a.value,
-                                    value_type: 'literal',
-                                    timestamp: new Date(a.timestamp).toISOString(),
-                                    element_tag: a.metadata?.tag,
-                                    element_text: a.metadata?.text,
-                                    wait_after: 0,
-                                    only_if_confirmed: false,
-                                });
-                            } else if (event.type === 'navigate' && event.url) {
-                                setCurrentUrl(event.url);
-                                onNavigate?.(event.url);
-                            }
-                        }
-                    }
-                }
+                await collectActions();
 
                 // 2. URL 변경 감지 → 캡처 스크립트 재주입
                 const urlResult = await browserManager.evaluate('window.location.href');
@@ -338,8 +348,8 @@ export function useTauriMCPRecording(
             } catch (err) {
                 console.warn('[TauriMCPRecording] Polling error:', err);
             }
-        }, 3000);
-    }, [stopPolling, injectCaptureScript, onAction, onNavigate]);
+        }, 1500);
+    }, [stopPolling, collectActions, injectCaptureScript]);
 
     // cleanup on unmount
     useEffect(() => {
@@ -392,11 +402,27 @@ export function useTauriMCPRecording(
     }, [injectCaptureScript, startPolling, onReady, onError]);
 
     const stopRecording = useCallback(async () => {
-        stopPolling();
-        setIsRecording(false);
-        isPausedRef.current = false;
-        console.log('[TauriMCPRecording] Recording stopped (browser kept open)');
-    }, [stopPolling]);
+        // 중복 호출 방지
+        if (isStoppingRef.current) return;
+        isStoppingRef.current = true;
+
+        try {
+            // 1. 폴링 중지 (새 폴링 사이클 방지)
+            stopPolling();
+
+            // 2. 마지막으로 남은 액션 수집 (핵심!)
+            console.log('[TauriMCPRecording] Collecting remaining actions before stop...');
+            const count = await collectActions();
+            console.log(`[TauriMCPRecording] Final collection: ${count} events`);
+
+            // 3. 상태 업데이트
+            setIsRecording(false);
+            isPausedRef.current = false;
+            console.log('[TauriMCPRecording] Recording stopped (browser kept open)');
+        } finally {
+            isStoppingRef.current = false;
+        }
+    }, [stopPolling, collectActions]);
 
     const pauseRecording = useCallback(() => {
         isPausedRef.current = true;
