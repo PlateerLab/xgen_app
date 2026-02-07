@@ -10,7 +10,8 @@ import type { RecordedAction, SelectorCandidate } from '../types';
  * browserManager → TauriMCPClient → Rust IPC → 로컬 Playwright MCP를 통해
  * 브라우저를 제어하고, 주입된 캡처 스크립트에서 액션을 폴링으로 수집합니다.
  *
- * Popup 모드의 postMessage 대신 evaluate 폴링 방식 사용.
+ * 주입: browser_evaluate 단일 호출로 주입+검증 (browser_run_code 컨텍스트 불일치 방지)
+ * 수집: evaluate 폴링 방식 사용.
  */
 
 export interface UseTauriMCPRecordingOptions {
@@ -33,15 +34,12 @@ export interface UseTauriMCPRecordingReturn {
     closeBrowser: () => Promise<void>;
 }
 
-// 캡처 스크립트 — Playwright 브라우저에 주입
-// postMessage 대신 window.__XGEN_RECORDER.actions[] 배열에 저장
-// 폴링으로 getActions() 호출하여 수집
-const CAPTURE_SCRIPT = `
-(function() {
-    if (window.__XGEN_RECORDER_INITIALIZED) return;
-    window.__XGEN_RECORDER_INITIALIZED = true;
+// 캡처 스크립트 본문 (IIFE 래퍼 없이)
+// evaluate에서 함수로 감싸서 주입하므로 본문만 정의
+const CAPTURE_SCRIPT_BODY = `
+    if (window.__XGEN_RECORDER) return typeof window.__XGEN_RECORDER;
 
-    const XGEN_RECORDER = {
+    var XGEN_RECORDER = {
         paused: false,
         actions: [],
         lastCollectedIndex: 0,
@@ -51,40 +49,39 @@ const CAPTURE_SCRIPT = `
         },
 
         attachEventListeners: function() {
-            document.addEventListener('click', (e) => {
-                if (!this.paused) this.captureClick(e);
+            document.addEventListener('click', function(e) {
+                if (!XGEN_RECORDER.paused) XGEN_RECORDER.captureClick(e);
             }, true);
 
-            let inputTimeout;
-            document.addEventListener('input', (e) => {
-                if (this.paused) return;
+            var inputTimeout;
+            document.addEventListener('input', function(e) {
+                if (XGEN_RECORDER.paused) return;
                 clearTimeout(inputTimeout);
-                inputTimeout = setTimeout(() => {
-                    this.captureInput(e);
+                inputTimeout = setTimeout(function() {
+                    XGEN_RECORDER.captureInput(e);
                 }, 500);
             }, true);
 
-            const originalPushState = history.pushState;
-            const originalReplaceState = history.replaceState;
-            const self = this;
+            var originalPushState = history.pushState;
+            var originalReplaceState = history.replaceState;
 
             history.pushState = function() {
                 originalPushState.apply(this, arguments);
-                self.captureNavigation();
+                XGEN_RECORDER.captureNavigation();
             };
 
             history.replaceState = function() {
                 originalReplaceState.apply(this, arguments);
-                self.captureNavigation();
+                XGEN_RECORDER.captureNavigation();
             };
 
-            window.addEventListener('popstate', () => {
-                this.captureNavigation();
+            window.addEventListener('popstate', function() {
+                XGEN_RECORDER.captureNavigation();
             });
         },
 
         captureClick: function(e) {
-            const target = e.target;
+            var target = e.target;
             if (!target || target.tagName === 'HTML' || target.tagName === 'BODY') return;
 
             this.actions.push({
@@ -96,7 +93,7 @@ const CAPTURE_SCRIPT = `
                     timestamp: Date.now(),
                     metadata: {
                         tag: target.tagName.toLowerCase(),
-                        text: target.textContent?.trim().substring(0, 50) || null,
+                        text: (target.textContent || '').trim().substring(0, 50) || null,
                         position: { x: e.clientX, y: e.clientY }
                     }
                 }
@@ -104,8 +101,8 @@ const CAPTURE_SCRIPT = `
         },
 
         captureInput: function(e) {
-            const target = e.target;
-            if (!target || !['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName)) return;
+            var target = e.target;
+            if (!target || ['INPUT', 'TEXTAREA', 'SELECT'].indexOf(target.tagName) === -1) return;
 
             this.actions.push({
                 type: 'action',
@@ -136,9 +133,9 @@ const CAPTURE_SCRIPT = `
             if (el.name) return el.tagName.toLowerCase() + '[name="' + el.name + '"]';
 
             if (el.className && typeof el.className === 'string') {
-                const classes = el.className.split(' ').filter(c => c.length > 0 && !c.startsWith('__'));
+                var classes = el.className.split(' ').filter(function(c) { return c.length > 0 && c.indexOf('__') !== 0; });
                 if (classes.length > 0) {
-                    const selector = el.tagName.toLowerCase() + '.' + classes.map(c => CSS.escape(c)).join('.');
+                    var selector = el.tagName.toLowerCase() + '.' + classes.map(function(c) { return CSS.escape(c); }).join('.');
                     try {
                         if (document.querySelectorAll(selector).length === 1) {
                             return selector;
@@ -151,14 +148,14 @@ const CAPTURE_SCRIPT = `
         },
 
         generateCssPath: function(el) {
-            const path = [];
+            var path = [];
             while (el && el.nodeType === Node.ELEMENT_NODE && el.tagName !== 'HTML') {
-                let selector = el.tagName.toLowerCase();
+                var selector = el.tagName.toLowerCase();
                 if (el.id) {
                     path.unshift('#' + CSS.escape(el.id));
                     break;
                 }
-                let sibling = el, nth = 1;
+                var sibling = el, nth = 1;
                 while (sibling = sibling.previousElementSibling) {
                     if (sibling.tagName === el.tagName) nth++;
                 }
@@ -171,7 +168,7 @@ const CAPTURE_SCRIPT = `
         },
 
         generateSelectorAlternatives: function(el) {
-            const alternatives = [];
+            var alternatives = [];
 
             if (el.id) {
                 alternatives.push({ selector: '#' + CSS.escape(el.id), type: 'id', confidence: 1.0 });
@@ -183,15 +180,15 @@ const CAPTURE_SCRIPT = `
                 });
             }
             if (el.className && typeof el.className === 'string') {
-                const classes = el.className.split(' ').filter(c => c.length > 0 && !c.startsWith('__'));
+                var classes = el.className.split(' ').filter(function(c) { return c.length > 0 && c.indexOf('__') !== 0; });
                 if (classes.length > 0) {
                     alternatives.push({
-                        selector: el.tagName.toLowerCase() + '.' + classes.map(c => CSS.escape(c)).join('.'),
+                        selector: el.tagName.toLowerCase() + '.' + classes.map(function(c) { return CSS.escape(c); }).join('.'),
                         type: 'class', confidence: 0.7
                     });
                 }
             }
-            const text = el.textContent?.trim();
+            var text = (el.textContent || '').trim();
             if (text && text.length > 0 && text.length < 30) {
                 alternatives.push({
                     selector: el.tagName.toLowerCase() + ':has-text("' + text.replace(/"/g, '\\\\"') + '")',
@@ -204,7 +201,7 @@ const CAPTURE_SCRIPT = `
         },
 
         getActions: function() {
-            const newActions = this.actions.slice(this.lastCollectedIndex);
+            var newActions = this.actions.slice(this.lastCollectedIndex);
             this.lastCollectedIndex = this.actions.length;
             return JSON.stringify(newActions);
         },
@@ -219,16 +216,11 @@ const CAPTURE_SCRIPT = `
 
     window.__XGEN_RECORDER = XGEN_RECORDER;
     XGEN_RECORDER.init();
-})();
+    return typeof window.__XGEN_RECORDER;
 `;
 
-// evaluate 래퍼 — 캡처 스크립트 주입용 Playwright 코드
-const INJECT_CODE = `async (page) => {
-    await page.evaluate(() => {
-        ${CAPTURE_SCRIPT}
-    });
-    return 'injected';
-}`;
+// addInitScript용 IIFE 래퍼 (네비게이션 시 자동 재주입)
+const CAPTURE_SCRIPT_IIFE = `(function() { ${CAPTURE_SCRIPT_BODY} })();`;
 
 export function useTauriMCPRecording(
     options: UseTauriMCPRecordingOptions = {}
@@ -306,18 +298,43 @@ export function useTauriMCPRecording(
         return 0;
     }, [onAction, onNavigate]);
 
-    // 캡처 스크립트 주입
-    const injectCaptureScript = useCallback(async () => {
+    // addInitScript로 네비게이션 시 자동 재주입 설치
+    const installPersistentInjection = useCallback(async () => {
         try {
-            const result = await browserManager.runCode(INJECT_CODE);
-            console.log('[TauriMCPRecording] Capture script injected:', result.success, result.data);
-
-            // 주입 확인
-            const check = await browserManager.evaluate('typeof window.__XGEN_RECORDER');
-            console.log('[TauriMCPRecording] __XGEN_RECORDER check:', check.data);
+            const code = `async (page) => {
+                await page.addInitScript(() => { ${CAPTURE_SCRIPT_IIFE} });
+                return 'persistent-ok';
+            }`;
+            const result = await browserManager.runCode(code);
+            console.log('[TauriMCPRecording] Persistent injection installed:', result.success);
         } catch (err) {
-            console.warn('[TauriMCPRecording] Failed to inject capture script:', err);
+            console.warn('[TauriMCPRecording] Failed to install persistent injection:', err);
         }
+    }, []);
+
+    // 캡처 스크립트 주입 — evaluate 단일 호출로 주입+검증 동시 수행
+    // runCode/browser_run_code는 browser_evaluate와 다른 컨텍스트일 수 있으므로 사용하지 않음
+    const injectCaptureScript = useCallback(async (): Promise<boolean> => {
+        const expression = `(function() { ${CAPTURE_SCRIPT_BODY} })()`;
+
+        for (let attempt = 1; attempt <= 3; attempt++) {
+            try {
+                const result = await browserManager.evaluate(expression);
+                const status = result.data;
+                console.log(`[TauriMCPRecording] Inject attempt ${attempt}: ${status}`);
+
+                if (status === 'object') return true;
+            } catch (err) {
+                console.warn(`[TauriMCPRecording] Inject attempt ${attempt} error:`, err);
+            }
+
+            if (attempt < 3) {
+                await new Promise(r => setTimeout(r, 1000));
+            }
+        }
+
+        console.error('[TauriMCPRecording] All injection attempts failed');
+        return false;
     }, []);
 
     // 폴링 루프: 액션 수집 + URL 변경 감지
@@ -341,7 +358,7 @@ export function useTauriMCPRecording(
                         console.log(`[TauriMCPRecording] URL changed: ${lastUrlRef.current} → ${newUrl}`);
                         lastUrlRef.current = newUrl;
                         setCurrentUrl(newUrl);
-                        // 페이지 전환 시 재주입
+                        // 페이지 전환 시 재주입 (addInitScript가 처리하지만 확인차)
                         await injectCaptureScript();
                     }
                 }
@@ -374,23 +391,29 @@ export function useTauriMCPRecording(
 
             setIsOpen(true);
 
-            // 2. URL 이동
+            // 2. addInitScript 등록 (네비게이션 시 자동 재주입)
+            await installPersistentInjection();
+
+            // 3. URL 이동
             await browserManager.navigate(url);
             setCurrentUrl(url);
             lastUrlRef.current = url;
 
-            // 3. 페이지 로드 대기
-            await new Promise((resolve) => setTimeout(resolve, 1500));
+            // 4. 페이지 로드 대기 (충분히 대기)
+            await new Promise((resolve) => setTimeout(resolve, 2000));
 
-            // 4. 캡처 스크립트 주입
-            await injectCaptureScript();
+            // 5. 캡처 스크립트 주입 (재시도 포함)
+            const injected = await injectCaptureScript();
+            if (!injected) {
+                console.warn('[TauriMCPRecording] Initial injection failed, polling will retry');
+            }
 
-            // 5. 녹화 시작
+            // 6. 녹화 시작
             setIsRecording(true);
             isPausedRef.current = false;
             onReady?.(url);
 
-            // 6. 폴링 시작
+            // 7. 폴링 시작
             startPolling();
 
             console.log('[TauriMCPRecording] Recording started:', url);
@@ -399,7 +422,7 @@ export function useTauriMCPRecording(
             onError?.(msg);
             console.error('[TauriMCPRecording] Start error:', err);
         }
-    }, [injectCaptureScript, startPolling, onReady, onError]);
+    }, [installPersistentInjection, injectCaptureScript, startPolling, onReady, onError]);
 
     const stopRecording = useCallback(async () => {
         // 중복 호출 방지
