@@ -3,6 +3,17 @@ import { devLog } from '@/app/_common/utils/logger';
 import { API_BASE_URL } from '@/app/config.js';
 import { isTauri } from '../core/platform';
 
+/**
+ * Remote WebView 감지 함수
+ * - Remote WebView: http(s):// 프로토콜 (웹 URL)
+ * - 로컬 번들: tauri:// 프로토콜
+ */
+const isRemoteWebView = () => {
+    if (typeof window === 'undefined') return false;
+    const protocol = window.location.protocol;
+    return protocol === 'http:' || protocol === 'https:';
+};
+
 // Tauri 클라이언트 캐시 (lazy initialization)
 let tauriClientPromise = null;
 
@@ -286,14 +297,22 @@ const validateTokenInternal = async () => {
  * @returns {Promise<Response>} fetch의 응답(Response) 객체를 담은 프로미스
  */
 export const apiClient = async (url, options = {}, skipAuth = false) => {
-    // 🔥 Tauri Standalone 모드에서만 TauriApiClient 사용
-    // Connected 모드에서는 웹과 동일하게 fetch + Next.js 프록시 사용
+    // 🔥 Tauri 환경 확인
     if (isTauri()) {
-        const isConnected = await checkTauriConnectedMode();
-        if (!isConnected) {
-            return tauriApiClient(url, options, skipAuth);
+        // Remote WebView 감지: http(s):// 프로토콜 사용 시
+        // Tauri 설정(tauri.conf.json 또는 .env)에서 지정한 URL 자동 감지
+        if (isRemoteWebView()) {
+            // Remote WebView: 웹과 동일하게 fetch + Next.js 프록시 사용
+            // 아래 웹 경로 사용
+        } else {
+            // 로컬 Tauri: Standalone/Connected 모드 확인
+            const isConnected = await checkTauriConnectedMode();
+            if (!isConnected) {
+                // Standalone 모드: TauriApiClient 사용 (IPC)
+                return tauriApiClient(url, options, skipAuth);
+            }
+            // Connected 모드: 아래 웹 경로 사용 (fetch + auth headers)
         }
-        // Connected 모드: 아래 웹 경로 사용 (fetch + auth headers)
     }
 
     // 🔥 토큰 검증 및 갱신 (30분 쿨타임)
@@ -376,11 +395,21 @@ export const apiClient = async (url, options = {}, skipAuth = false) => {
  * @returns {Promise<Response>} fetch의 응답(Response) 객체를 담은 프로미스
  */
 export const apiClientV2 = async (url, options = {}, skipAuth = false) => {
-    // 🔥 Tauri Standalone 모드에서만 TauriApiClient 사용
+    // 🔥 Tauri 환경 확인
     if (isTauri()) {
-        const isConnected = await checkTauriConnectedMode();
-        if (!isConnected) {
-            return tauriApiClient(url, options, skipAuth);
+        // Remote WebView 감지: http(s):// 프로토콜 사용 시
+        // Tauri 설정(tauri.conf.json 또는 .env)에서 지정한 URL 자동 감지
+        if (isRemoteWebView()) {
+            // Remote WebView: 웹과 동일하게 fetch + Next.js 프록시 사용
+            // 아래 웹 경로 사용
+        } else {
+            // 로컬 Tauri: Standalone/Connected 모드 확인
+            const isConnected = await checkTauriConnectedMode();
+            if (!isConnected) {
+                // Standalone 모드: TauriApiClient 사용 (IPC)
+                return tauriApiClient(url, options, skipAuth);
+            }
+            // Connected 모드: 아래 웹 경로 사용 (fetch + auth headers)
         }
     }
 
