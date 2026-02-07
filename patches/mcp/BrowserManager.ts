@@ -297,9 +297,17 @@ class BrowserManager {
     /**
      * JavaScript 실행
      * Playwright MCP 0.0.64+는 `function` 파라미터를 요구 (arrow function 형태)
+     * 응답: "### Result\n<JSON직렬화값>" → 접두사 제거 + JSON 파싱
      */
     async evaluate(expression: string): Promise<MCPToolResult> {
-        return this.callTool('browser_evaluate', { function: `() => ${expression}` });
+        const result = await this.callTool('browser_evaluate', { function: `() => ${expression}` });
+        if (result.success && typeof result.data === 'string') {
+            let cleaned = result.data.replace(/^###\s*Result\s*\n?/, '').trim();
+            // Playwright MCP는 반환값을 JSON 직렬화 ("value") 하므로 파싱
+            try { cleaned = JSON.parse(cleaned); } catch {}
+            result.data = cleaned;
+        }
+        return result;
     }
 
     /**
