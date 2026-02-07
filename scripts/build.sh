@@ -1,15 +1,13 @@
 #!/bin/bash
 
 # xgen_app Tauri 데스크톱 앱 빌드 스크립트
-# 1. xgen-frontend 소스 동기화
-# 2. 프론트엔드 의존성 설치
-# 3. Tauri 앱 빌드
+# Remote WebView 모드 - https://xgen.x2bee.com 로드
+# Frontend 빌드 불필요 (Rust만 빌드)
 
 set -e
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROJECT_ROOT="$(dirname "$SCRIPT_DIR")"
-FRONTEND_DIR="$PROJECT_ROOT/frontend"
 
 # Load .env file if exists (src-tauri/.env)
 ENV_FILE="$PROJECT_ROOT/src-tauri/.env"
@@ -41,15 +39,10 @@ print_error() {
 }
 
 # 파라미터 파싱
-SKIP_SYNC=false
 DEV_MODE=false
 
 while [[ $# -gt 0 ]]; do
     case $1 in
-        --skip-sync)
-            SKIP_SYNC=true
-            shift
-            ;;
         --dev)
             DEV_MODE=true
             shift
@@ -58,9 +51,11 @@ while [[ $# -gt 0 ]]; do
             echo "Usage: $0 [options]"
             echo ""
             echo "Options:"
-            echo "  --skip-sync  프론트엔드 소스 동기화 건너뛰기"
-            echo "  --dev        개발 모드로 실행 (Tauri dev 서버)"
+            echo "  --dev        개발 모드로 실행 (Tauri dev)"
             echo "  -h, --help   도움말 표시"
+            echo ""
+            echo "Note: 이 앱은 https://xgen.x2bee.com을 WebView로 로드합니다."
+            echo "      Frontend 빌드는 불필요합니다."
             exit 0
             ;;
         *)
@@ -70,37 +65,15 @@ while [[ $# -gt 0 ]]; do
     esac
 done
 
-cd "$PROJECT_ROOT"
-
-# Step 1: 프론트엔드 소스 동기화
-if [ "$SKIP_SYNC" = false ]; then
-    print_step "Step 1: xgen-frontend 소스 동기화"
-    bash "$SCRIPT_DIR/sync-frontend.sh"
-else
-    print_warn "프론트엔드 소스 동기화 건너뜀 (--skip-sync)"
-fi
-
-# frontend 디렉토리 확인
-if [ ! -d "$FRONTEND_DIR" ]; then
-    print_error "frontend 디렉토리가 없습니다. --skip-sync 옵션을 제거하고 다시 실행하세요."
-    exit 1
-fi
-
-# Step 2: 프론트엔드 의존성 설치
-print_step "Step 2: 프론트엔드 의존성 설치"
-cd "$FRONTEND_DIR"
-npm install
-
-# Step 3: Tauri 실행/빌드
-cd "$PROJECT_ROOT"
+cd "$PROJECT_ROOT/src-tauri"
 
 if [ "$DEV_MODE" = true ]; then
-    print_step "Step 3: Tauri 개발 모드 실행"
-    cd src-tauri
+    print_step "Tauri 개발 모드 실행"
+    echo "WebView URL: https://xgen.x2bee.com"
     cargo tauri dev
 else
-    print_step "Step 3: Tauri 앱 빌드"
-    cd src-tauri
+    print_step "Tauri 앱 빌드"
+    echo "WebView URL: https://xgen.x2bee.com"
     cargo tauri build
 
     print_step "빌드 완료!"

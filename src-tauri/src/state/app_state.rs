@@ -12,7 +12,7 @@ use std::sync::Arc;
 use tokio::sync::RwLock;
 
 use crate::gpu::SystemInfo;
-use crate::services::{InferenceEngine, McpConfigManager, ModelManager, SidecarManager};
+use crate::services::{InferenceEngine, McpBrowserManager, McpConfigManager, ModelManager, SidecarManager};
 
 /// Global application state shared across all Tauri commands
 pub struct AppState {
@@ -30,6 +30,9 @@ pub struct AppState {
 
     /// Sidecar process manager (xgen-workflow, etc.)
     pub sidecar_manager: Arc<RwLock<SidecarManager>>,
+
+    /// MCP browser manager (Playwright MCP subprocess)
+    pub mcp_browser: Arc<RwLock<McpBrowserManager>>,
 
     /// Current application mode (Standalone or Service)
     pub app_mode: Arc<RwLock<AppMode>>,
@@ -67,6 +70,7 @@ impl AppState {
             inference_engine: Arc::new(RwLock::new(InferenceEngine::new())),
             mcp_config: Arc::new(RwLock::new(McpConfigManager::with_defaults())),
             sidecar_manager: Arc::new(RwLock::new(SidecarManager::new())),
+            mcp_browser: Arc::new(RwLock::new(McpBrowserManager::new())),
             app_mode: Arc::new(RwLock::new(AppMode::default())),
             gateway_url: Arc::new(RwLock::new(None)),
         }

@@ -1,0 +1,322 @@
+/**
+ * Browser Manager
+ *
+ * 브라우저 상태 및 생명주기 관리
+ * - 시나리오 실행 시 브라우저 시작
+ * - 완료 시 브라우저 유지 + 알림
+ * - 새 시나리오 시작 시 기존 브라우저 종료 후 새로 시작
+ *
+ * 환경에 따라 클라이언트 자동 선택:
+ * - Tauri (Standalone): TauriMCPClient (IPC → Rust McpBrowserManager → 로컬 Playwright)
+ * - Web / Tauri (Connected): ApiRouteMCPClient (HTTP → Next.js API Route → 서버 Playwright)
+ */
+
+import { isTauri } from '@/app/_common/api/core/platform';
+import type { IMCPClient, BrowserState, MCPStartOptions, MCPToolResult } from './interfaces/IMCPClient';
+
+export interface ExecutionContext {
+    scenarioId: string;
+    executionId: string;
+    scenarioName: string;
+    variables?: Record<string, any>;
+    excelData?: Record<string, any[]>; // { alias: rows[] }
+}
+
+/**
+ * MCP Client with scenario execution helpers
+ * IMCPClient + setExecutionContext, setCompleted 등
+ */
+type MCPClientWithHelpers = IMCPClient & {
+    setExecutionContext(scenarioId: string, executionId: string): void;
+    setCompleted(): void;
+    setWaitingConfirmation(): void;
+    setError(message: string): void;
+    getCurrentState(): BrowserState;
+};
+
+class BrowserManager {
+    private static instance: BrowserManager | null = null;
+    private client: MCPClientWithHelpers | null = null;
+    private clientInitPromise: Promise<MCPClientWithHelpers> | null = null;
+    private listeners: Set<(state: BrowserState) => void> = new Set();
+    private currentContext: ExecutionContext | null = null;
+
+    private constructor() {
+        // 클라이언트는 lazy 초기화 (async)
+    }
+
+    static getInstance(): BrowserManager {
+        if (!BrowserManager.instance) {
+            BrowserManager.instance = new BrowserManager();
+        }
+        return BrowserManager.instance;
+    }
+
+    /**
+     * 환경에 따라 MCP 클라이언트 선택 (lazy singleton)
+     */
+    private async getClient(): Promise<MCPClientWithHelpers> {
+        if (this.client) return this.client;
+
+        // Prevent multiple concurrent initializations
+        if (this.clientInitPromise) return this.clientInitPromise;
+
+        this.clientInitPromise = (async () => {
+            if (isTauri()) {
+                console.log('[BrowserManager] Using TauriMCPClient (local Playwright)');
+                const { TauriMCPClient } = await import('./clients/TauriMCPClient');
+                this.client = TauriMCPClient.getInstance();
+            } else {
+                console.log('[BrowserManager] Using ApiRouteMCPClient (server Playwright)');
+                const { ApiRouteMCPClient } = await import('./clients/ApiRouteMCPClient');
+                this.client = ApiRouteMCPClient.getInstance();
+            }
+
+            // 클라이언트 상태 변경 구독
+            this.client.onStateChange((state) => {
+                this.notifyListeners(state);
+            });
+
+            return this.client;
+        })();
+
+        return this.clientInitPromise;
+    }
+
+    /**
+     * 새 시나리오 실행을 위해 브라우저 시작
+     * 기존 브라우저가 있으면 종료 후 새로 시작
+     */
+    async startForScenario(
+        context: ExecutionContext,
+        options?: MCPStartOptions
+    ): Promise<{ success: boolean; error?: string }> {
+        const client = await this.getClient();
+
+        // 기존 브라우저 종료
+        const currentState = client.getCurrentState();
+        if (currentState.isRunning) {
+            console.log('[BrowserManager] Closing existing browser...');
+            await client.stop();
+            // 종료 대기
+            await new Promise((resolve) => setTimeout(resolve, 500));
+        }
+
+        this.currentContext = context;
+
+        // 새 브라우저 시작 (headed 모드) 또는 호스트 브라우저 연결
+        const result = await client.start({
+            headless: options?.headless ?? false,
+            viewport: options?.viewport ?? { width: 1920, height: 1080 },
+            connectMode: options?.connectMode,
+            cdpUrl: options?.cdpUrl,
+        });
+
+        if (result.success) {
+            client.setExecutionContext(context.scenarioId, context.executionId);
+        }
+
+        return result;
+    }
+
+    /**
+     * 시나리오 완료 처리
+     * 브라우저는 유지하고 완료 알림 표시
+     */
+    async onScenarioComplete(success: boolean, message?: string): Promise<void> {
+        const client = await this.getClient();
+
+        const alertMessage = success
+            ? message || '작업이 완료되었습니다.\n\n확인 후 브라우저를 닫거나 새 작업을 시작하세요.'
+            : message || '작업 중 오류가 발생했습니다.\n\n브라우저에서 상태를 확인하세요.';
+
+        try {
+            // JavaScript alert로 완료 알림
+            await client.callTool('browser_evaluate', {
+                expression: `alert(${JSON.stringify(alertMessage)})`,
+            });
+        } catch (error) {
+            console.warn('[BrowserManager] Failed to show completion alert:', error);
+        }
+
+        client.setCompleted();
+    }
+
+    /**
+     * 브라우저 종료
+     */
+    async closeBrowser(): Promise<{ success: boolean; error?: string }> {
+        const client = await this.getClient();
+        this.currentContext = null;
+        return client.stop();
+    }
+
+    /**
+     * MCP 도구 호출
+     */
+    async callTool(toolName: string, args: Record<string, any>): Promise<MCPToolResult> {
+        const client = await this.getClient();
+        return client.callTool(toolName, args);
+    }
+
+    /**
+     * 현재 상태 조회
+     */
+    getState(): BrowserState {
+        if (!this.client) {
+            return {
+                isRunning: false,
+                isConnected: false,
+                status: 'idle',
+            };
+        }
+        return this.client.getCurrentState();
+    }
+
+    /**
+     * 현재 실행 컨텍스트
+     */
+    getExecutionContext(): ExecutionContext | null {
+        return this.currentContext;
+    }
+
+    /**
+     * 브라우저 실행 중 여부
+     */
+    isRunning(): boolean {
+        if (!this.client) return false;
+        return this.client.getCurrentState().isRunning;
+    }
+
+    /**
+     * 상태 변경 리스너 등록
+     */
+    onStateChange(callback: (state: BrowserState) => void): () => void {
+        this.listeners.add(callback);
+        // 즉시 현재 상태 전달
+        if (this.client) {
+            callback(this.client.getCurrentState());
+        } else {
+            callback({
+                isRunning: false,
+                isConnected: false,
+                status: 'idle',
+            });
+        }
+        return () => {
+            this.listeners.delete(callback);
+        };
+    }
+
+    // Helper methods for scenario execution
+
+    /**
+     * URL 이동
+     */
+    async navigate(url: string): Promise<MCPToolResult> {
+        return this.callTool('browser_navigate', { url });
+    }
+
+    /**
+     * 클릭
+     */
+    async click(selector: string): Promise<MCPToolResult> {
+        // CSS selector로 클릭
+        return this.callTool('browser_click', { element: selector });
+    }
+
+    /**
+     * 텍스트 입력 (fill)
+     */
+    async fill(selector: string, value: string): Promise<MCPToolResult> {
+        // browser_type 대신 browser_fill 또는 run_code 사용
+        const code = `async (page) => {
+            const element = await page.locator('${selector.replace(/'/g, "\\'")}');
+            await element.fill('${value.replace(/'/g, "\\'")}');
+        }`;
+        return this.callTool('browser_run_code', { code });
+    }
+
+    /**
+     * 텍스트 입력 (type - 하나씩 입력)
+     */
+    async type(selector: string, value: string): Promise<MCPToolResult> {
+        const code = `async (page) => {
+            const element = await page.locator('${selector.replace(/'/g, "\\'")}');
+            await element.type('${value.replace(/'/g, "\\'")}');
+        }`;
+        return this.callTool('browser_run_code', { code });
+    }
+
+    /**
+     * Select 옵션 선택
+     */
+    async selectOption(selector: string, value: string): Promise<MCPToolResult> {
+        const code = `async (page) => {
+            await page.selectOption('${selector.replace(/'/g, "\\'")}', '${value.replace(/'/g, "\\'")}');
+        }`;
+        return this.callTool('browser_run_code', { code });
+    }
+
+    /**
+     * 키 입력
+     */
+    async pressKey(key: string): Promise<MCPToolResult> {
+        return this.callTool('browser_press_key', { key });
+    }
+
+    /**
+     * 호버
+     */
+    async hover(selector: string): Promise<MCPToolResult> {
+        const code = `async (page) => {
+            await page.hover('${selector.replace(/'/g, "\\'")}');
+        }`;
+        return this.callTool('browser_run_code', { code });
+    }
+
+    /**
+     * 스크롤
+     */
+    async scroll(x: number, y: number): Promise<MCPToolResult> {
+        return this.callTool('browser_evaluate', {
+            expression: `window.scrollBy(${x}, ${y})`,
+        });
+    }
+
+    /**
+     * 대기
+     */
+    async wait(ms: number): Promise<void> {
+        await new Promise((resolve) => setTimeout(resolve, ms));
+    }
+
+    /**
+     * 스크린샷 캡처
+     */
+    async takeScreenshot(): Promise<MCPToolResult> {
+        return this.callTool('browser_take_screenshot', {});
+    }
+
+    /**
+     * JavaScript 실행
+     */
+    async evaluate(expression: string): Promise<MCPToolResult> {
+        return this.callTool('browser_evaluate', { expression });
+    }
+
+    /**
+     * Playwright 코드 직접 실행
+     */
+    async runCode(code: string): Promise<MCPToolResult> {
+        return this.callTool('browser_run_code', { code });
+    }
+
+    private notifyListeners(state: BrowserState): void {
+        this.listeners.forEach((listener) => listener(state));
+    }
+}
+
+// 싱글톤 인스턴스 export
+export const browserManager = BrowserManager.getInstance();
+export default BrowserManager;

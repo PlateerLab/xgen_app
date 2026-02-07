@@ -15,6 +15,7 @@
 pub mod gpu;
 pub mod llm;
 pub mod mcp;
+pub mod mcp_browser;
 pub mod mode;
 pub mod model;
 pub mod proxy;
@@ -25,6 +26,7 @@ pub mod sidecar;
 pub use gpu::*;
 pub use llm::*;
 pub use mcp::*;
+pub use mcp_browser::*;
 pub use mode::*;
 pub use model::*;
 pub use proxy::*;

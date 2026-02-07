@@ -323,6 +323,11 @@ pub fn run() {
             commands::start_tunnel,
             commands::stop_tunnel,
             commands::get_tunnel_status,
+            // MCP Browser Commands (Playwright)
+            commands::mcp_browser_start,
+            commands::mcp_browser_call_tool,
+            commands::mcp_browser_stop,
+            commands::mcp_browser_get_status,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

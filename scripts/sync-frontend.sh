@@ -130,6 +130,20 @@ for PATCH_FILE in \
     fi
 done
 
+# 7. MCP 브라우저 클라이언트 오버레이 (Tauri 앱용 로컬 Playwright 지원)
+for PATCH_FILE in \
+    "mcp/clients/TauriMCPClient.ts" \
+    "mcp/BrowserManager.ts" \
+    "mcp/index.ts"; do
+    SRC="$PATCHES_DIR/$PATCH_FILE"
+    DST="$FRONTEND_DIR/src/lib/$PATCH_FILE"
+    if [ -f "$SRC" ]; then
+        echo "[PATCH] $PATCH_FILE 패치 적용"
+        mkdir -p "$(dirname "$DST")"
+        cp "$SRC" "$DST"
+    fi
+done
+
 echo "[DONE] Post-sync 패치 완료"
 echo ""
 
