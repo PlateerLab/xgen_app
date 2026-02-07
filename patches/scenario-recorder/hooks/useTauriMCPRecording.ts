@@ -53,13 +53,32 @@ const CAPTURE_SCRIPT_BODY = `
                 if (!XGEN_RECORDER.paused) XGEN_RECORDER.captureClick(e);
             }, true);
 
-            var inputTimeout;
             document.addEventListener('input', function(e) {
+                if (!XGEN_RECORDER.paused) XGEN_RECORDER.captureInput(e);
+            }, true);
+
+            document.addEventListener('keydown', function(e) {
                 if (XGEN_RECORDER.paused) return;
-                clearTimeout(inputTimeout);
-                inputTimeout = setTimeout(function() {
-                    XGEN_RECORDER.captureInput(e);
-                }, 500);
+                if (e.key === 'Enter') {
+                    var target = e.target;
+                    if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA')) {
+                        XGEN_RECORDER.captureInput(e);
+                        XGEN_RECORDER.actions.push({
+                            type: 'action',
+                            action: {
+                                type: 'keypress',
+                                selector: XGEN_RECORDER.generateSelector(target),
+                                selectorAlternatives: XGEN_RECORDER.generateSelectorAlternatives(target),
+                                value: 'Enter',
+                                timestamp: Date.now(),
+                                metadata: {
+                                    tag: target.tagName.toLowerCase(),
+                                    inputType: target.type || null
+                                }
+                            }
+                        });
+                    }
+                }
             }, true);
 
             var originalPushState = history.pushState;
@@ -267,10 +286,11 @@ export function useTauriMCPRecording(
                 }
 
                 if (events && events.length > 0) {
-                    console.log(`[TauriMCPRecording] Got ${events.length} new events`);
+                    console.log(`[TauriMCPRecording] Got ${events.length} new events:`, events.map((e: any) => e.type));
                     for (const event of events) {
                         if (event.type === 'action' && event.action) {
                             const a = event.action;
+                            console.log(`[TauriMCPRecording] Action: ${a.type} ${a.selector || ''} ${a.value || ''}`);
                             onAction?.({
                                 action_id: `action_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`,
                                 type: a.type === 'input' ? 'type' : a.type,
@@ -285,8 +305,22 @@ export function useTauriMCPRecording(
                                 only_if_confirmed: false,
                             });
                         } else if (event.type === 'navigate' && event.url) {
+                            console.log(`[TauriMCPRecording] Navigate: ${event.url}`);
                             setCurrentUrl(event.url);
                             onNavigate?.(event.url);
+                            // navigate도 액션으로 기록하여 UI에 표시
+                            onAction?.({
+                                action_id: `action_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`,
+                                type: 'navigate',
+                                selector: '',
+                                value: event.url,
+                                value_type: 'literal',
+                                timestamp: new Date().toISOString(),
+                                element_tag: '',
+                                element_text: event.url,
+                                wait_after: 0,
+                                only_if_confirmed: false,
+                            });
                         }
                     }
                     return events.length;
