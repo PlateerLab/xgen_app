@@ -132,9 +132,7 @@ class BrowserManager {
 
         try {
             // JavaScript alert로 완료 알림
-            await client.callTool('browser_evaluate', {
-                expression: `alert(${JSON.stringify(alertMessage)})`,
-            });
+            await this.evaluate(`alert(${JSON.stringify(alertMessage)})`);
         } catch (error) {
             console.warn('[BrowserManager] Failed to show completion alert:', error);
         }
@@ -279,9 +277,7 @@ class BrowserManager {
      * 스크롤
      */
     async scroll(x: number, y: number): Promise<MCPToolResult> {
-        return this.callTool('browser_evaluate', {
-            expression: `window.scrollBy(${x}, ${y})`,
-        });
+        return this.evaluate(`window.scrollBy(${x}, ${y})`);
     }
 
     /**
@@ -300,9 +296,10 @@ class BrowserManager {
 
     /**
      * JavaScript 실행
+     * Playwright MCP 0.0.64+는 `function` 파라미터를 요구 (arrow function 형태)
      */
     async evaluate(expression: string): Promise<MCPToolResult> {
-        return this.callTool('browser_evaluate', { expression });
+        return this.callTool('browser_evaluate', { function: `() => ${expression}` });
     }
 
     /**
