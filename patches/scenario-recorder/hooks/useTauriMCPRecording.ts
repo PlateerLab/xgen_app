@@ -320,8 +320,24 @@ export function useTauriMCPRecording(
                 const { events, url } = payload;
 
                 if (events.length > 0) {
-                    console.log(`[TauriMCPRecording] Got ${events.length} new events:`, events.map((e: any) => e.type));
+                    // 같은 selector의 연속 input 이벤트를 마지막 값으로 병합
+                    const merged: any[] = [];
                     for (const event of events) {
+                        if (event.type === 'action' && event.action?.type === 'input') {
+                            const prev = merged[merged.length - 1];
+                            if (prev?.type === 'action' && prev.action?.type === 'input'
+                                && prev.action.selector === event.action.selector) {
+                                // 같은 필드의 연속 input → 마지막 값으로 교체
+                                prev.action.value = event.action.value;
+                                prev.action.timestamp = event.action.timestamp;
+                                continue;
+                            }
+                        }
+                        merged.push(event);
+                    }
+
+                    console.log(`[TauriMCPRecording] Got ${events.length} events → ${merged.length} after merge`);
+                    for (const event of merged) {
                         if (event.type === 'action' && event.action) {
                             const a = event.action;
                             console.log(`[TauriMCPRecording] Action: ${a.type} ${a.selector || ''} ${a.value || ''}`);
