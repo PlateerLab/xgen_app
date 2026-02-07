@@ -67,13 +67,39 @@ done
 
 cd "$PROJECT_ROOT/src-tauri"
 
+# tauri.conf.json에서 환경변수 치환
+TAURI_CONF="$PROJECT_ROOT/src-tauri/tauri.conf.json"
+TAURI_CONF_BACKUP="$PROJECT_ROOT/src-tauri/tauri.conf.json.backup"
+
+# 기본값 설정 (환경변수가 없으면)
+TAURI_DEV_URL="${TAURI_DEV_URL:-https://xgen.x2bee.com}"
+
+# 백업 및 환경변수 치환
+if grep -q "\$TAURI_DEV_URL" "$TAURI_CONF"; then
+    echo "[INFO] Substituting \$TAURI_DEV_URL with: $TAURI_DEV_URL"
+    cp "$TAURI_CONF" "$TAURI_CONF_BACKUP"
+    sed -i.tmp "s|\$TAURI_DEV_URL|$TAURI_DEV_URL|g" "$TAURI_CONF"
+    rm -f "$TAURI_CONF.tmp"
+fi
+
+# 빌드 완료 후 원본 복원하는 함수
+restore_config() {
+    if [ -f "$TAURI_CONF_BACKUP" ]; then
+        echo "[INFO] Restoring original tauri.conf.json"
+        mv "$TAURI_CONF_BACKUP" "$TAURI_CONF"
+    fi
+}
+
+# trap으로 스크립트 종료 시 항상 복원
+trap restore_config EXIT
+
 if [ "$DEV_MODE" = true ]; then
     print_step "Tauri 개발 모드 실행"
-    echo "WebView URL: https://xgen.x2bee.com"
+    echo "WebView URL: $TAURI_DEV_URL"
     cargo tauri dev
 else
     print_step "Tauri 앱 빌드"
-    echo "WebView URL: https://xgen.x2bee.com"
+    echo "WebView URL: $TAURI_DEV_URL"
     cargo tauri build
 
     print_step "빌드 완료!"
