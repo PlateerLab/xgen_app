@@ -81,8 +81,10 @@ async fn auto_init_app_mode(app: &tauri::AppHandle) -> Result<(), String> {
 
             (last_mode, server_url)
         } else {
-            log::info!("No settings file found, using default Standalone mode");
-            ("standalone".to_string(), None)
+            // Remote WebView 모드: 기본값을 Connected로 설정
+            // xgen.x2bee.com을 직접 로드하므로 쿠키 기반 인증 사용
+            log::info!("No settings file found, using default Connected mode (Remote WebView)");
+            ("connected".to_string(), Some(DEFAULT_SERVER_URL.to_string()))
         }
     };
 
@@ -239,22 +241,9 @@ pub fn run() {
                 }
             });
 
-            // Determine initial path based on initialized mode and redirect window
-            let initial_path = {
-                let app_state = app.state::<Arc<AppState>>();
-                let mode = tauri::async_runtime::block_on(app_state.app_mode.read());
-                match &*mode {
-                    state::AppMode::Connected { .. } => "/login",
-                    _ => "/main",
-                }
-            };
-            log::info!("Auto-navigating to: {}", initial_path);
-
-            // Redirect the config-defined window to the correct page via JS
-            if let Some(window) = app.get_webview_window("main") {
-                let js = format!("window.location.replace('{}')", initial_path);
-                let _ = window.eval(&js);
-            }
+            // Note: Auto-navigation removed for Remote WebView mode
+            // The remote web app (https://xgen.x2bee.com) handles its own routing
+            log::info!("WebView loaded. Routing handled by remote web app.");
 
             // Auto-start tunnel if local LLM is configured
             let app_handle_tunnel = app.handle().clone();
