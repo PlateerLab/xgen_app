@@ -1,0 +1,469 @@
+@use "@/app/_common/variables" as *;
+
+// ─── Chat Container ───
+
+.chatContainer {
+    display: flex;
+    flex-direction: column;
+    height: 100%;
+    background-color: $white;
+}
+
+// ─── Header ───
+
+.chatHeader {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 0.75rem 1rem;
+    border-bottom: 1px solid $gray-200;
+    background-color: $white;
+}
+
+.chatTitle {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+
+    h2 {
+        font-size: $font-size-lg;
+        font-weight: 600;
+        color: $gray-900;
+        margin: 0;
+    }
+}
+
+.chatTitleIcon {
+    font-size: 1.25rem;
+}
+
+.chatActions {
+    display: flex;
+    gap: 0.25rem;
+}
+
+.iconButton {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 2rem;
+    height: 2rem;
+    border: none;
+    border-radius: $radius-sm;
+    background: transparent;
+    color: $gray-500;
+    cursor: pointer;
+    transition: all 0.15s ease;
+
+    &:hover {
+        background-color: $gray-100;
+        color: $gray-700;
+    }
+
+    &:disabled {
+        opacity: 0.4;
+        cursor: not-allowed;
+    }
+}
+
+// ─── Message List ───
+
+.messageList {
+    flex: 1;
+    overflow-y: auto;
+    padding: 1rem;
+    display: flex;
+    flex-direction: column;
+    gap: 0.75rem;
+}
+
+// ─── Empty State ───
+
+.emptyState {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    flex: 1;
+    text-align: center;
+    color: $gray-500;
+    padding: 2rem;
+
+    h3 {
+        font-size: $font-size-lg;
+        color: $gray-700;
+        margin: 0.5rem 0;
+    }
+
+    p {
+        font-size: $font-size-sm;
+        line-height: 1.6;
+        margin: 0;
+    }
+}
+
+.emptyIcon {
+    font-size: 3rem;
+    margin-bottom: 0.5rem;
+}
+
+.exampleChips {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+    margin-top: 1.25rem;
+    justify-content: center;
+}
+
+.exampleChip {
+    padding: 0.375rem 0.75rem;
+    border: 1px solid $gray-200;
+    border-radius: 1rem;
+    background: $white;
+    color: $gray-700;
+    font-size: $font-size-xs;
+    cursor: pointer;
+    transition: all 0.15s ease;
+
+    &:hover {
+        border-color: $primary-blue;
+        color: $primary-blue;
+        background-color: #eff6ff;
+    }
+}
+
+// ─── Message Bubble ───
+
+.messageBubble {
+    display: flex;
+    gap: 0.625rem;
+    max-width: 100%;
+}
+
+.userMessage {
+    flex-direction: row-reverse;
+
+    .messageContent {
+        background-color: $primary-blue;
+        color: $white;
+        border-radius: 1rem 1rem 0.25rem 1rem;
+    }
+
+    .messageAvatar {
+        background-color: $primary-blue;
+        color: $white;
+    }
+}
+
+.assistantMessage {
+    .messageContent {
+        background-color: $gray-50;
+        color: $gray-900;
+        border-radius: 1rem 1rem 1rem 0.25rem;
+    }
+
+    .messageAvatar {
+        background: linear-gradient(135deg, $primary-blue 0%, $primary-purple 100%);
+        color: $white;
+    }
+}
+
+.systemMessage {
+    .messageContent {
+        background-color: #fef3c7;
+        color: #92400e;
+        border-radius: 0.5rem;
+        font-size: $font-size-sm;
+    }
+
+    .messageAvatar {
+        background-color: #f59e0b;
+        color: $white;
+    }
+}
+
+.messageAvatar {
+    flex-shrink: 0;
+    width: 2rem;
+    height: 2rem;
+    border-radius: 50%;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 0.875rem;
+}
+
+.messageContent {
+    padding: 0.625rem 0.875rem;
+    max-width: 80%;
+    word-wrap: break-word;
+}
+
+.messageText {
+    font-size: $font-size-sm;
+    line-height: 1.6;
+    white-space: pre-wrap;
+}
+
+.inlineToolCalls {
+    margin-top: 0.5rem;
+    display: flex;
+    flex-direction: column;
+    gap: 0.375rem;
+}
+
+.toolResultGroup {
+    display: flex;
+    flex-direction: column;
+    gap: 0.375rem;
+    padding-left: 2.625rem; // avatar width + gap
+}
+
+// ─── Tool Call Card ───
+
+.toolCard {
+    border: 1px solid $gray-200;
+    border-radius: $radius-sm;
+    overflow: hidden;
+    font-size: $font-size-xs;
+    background-color: $white;
+}
+
+.toolExecuting {
+    border-color: #93c5fd;
+    background-color: #eff6ff;
+}
+
+.toolSuccess {
+    border-color: #86efac;
+    background-color: #f0fdf4;
+}
+
+.toolFailed {
+    border-color: #fca5a5;
+    background-color: #fef2f2;
+}
+
+.toolCardHeader {
+    display: flex;
+    align-items: center;
+    gap: 0.375rem;
+    padding: 0.375rem 0.625rem;
+    cursor: pointer;
+    transition: background-color 0.1s ease;
+
+    &:hover {
+        background-color: rgba(0, 0, 0, 0.03);
+    }
+}
+
+.toolIcon {
+    display: flex;
+    align-items: center;
+    color: $gray-500;
+    flex-shrink: 0;
+}
+
+.toolName {
+    font-weight: 600;
+    color: $gray-700;
+    flex-shrink: 0;
+}
+
+.toolArgs {
+    color: $gray-400;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    flex: 1;
+    min-width: 0;
+}
+
+.toolStatus {
+    display: flex;
+    align-items: center;
+    flex-shrink: 0;
+    color: $success;
+
+    .toolFailed & {
+        color: $error;
+    }
+}
+
+.toolDuration {
+    color: $gray-400;
+    flex-shrink: 0;
+}
+
+.toolExpand {
+    display: flex;
+    align-items: center;
+    color: $gray-400;
+    flex-shrink: 0;
+}
+
+.toolCardBody {
+    border-top: 1px solid $gray-200;
+    padding: 0.5rem 0.625rem;
+}
+
+.toolOutput {
+    font-family: 'SF Mono', 'Consolas', 'Monaco', monospace;
+    font-size: 0.6875rem;
+    color: $gray-700;
+    background-color: $gray-50;
+    padding: 0.5rem;
+    border-radius: $radius-sm;
+    overflow-x: auto;
+    max-height: 300px;
+    overflow-y: auto;
+    margin: 0;
+    white-space: pre-wrap;
+    word-break: break-all;
+}
+
+.toolScreenshot {
+    margin-bottom: 0.5rem;
+
+    img {
+        max-width: 100%;
+        border-radius: $radius-sm;
+        border: 1px solid $gray-200;
+    }
+}
+
+// ─── Status Bar ───
+
+.statusBar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 0.375rem 1rem;
+    border-top: 1px solid $gray-100;
+    background-color: $gray-50;
+    font-size: $font-size-xs;
+    color: $gray-500;
+}
+
+.statusTools {
+    display: flex;
+    align-items: center;
+    gap: 0.375rem;
+}
+
+.statusDot {
+    width: 0.375rem;
+    height: 0.375rem;
+    border-radius: 50%;
+    margin-left: 0.5rem;
+
+    &:first-child {
+        margin-left: 0;
+    }
+}
+
+.statusActive {
+    background-color: $success;
+}
+
+.statusInfo {
+    display: flex;
+    align-items: center;
+    gap: 0.375rem;
+}
+
+.statusRound {
+    color: $gray-400;
+    padding-left: 0.25rem;
+    border-left: 1px solid $gray-300;
+}
+
+.statusReady {
+    color: $success;
+}
+
+// ─── Input Area ───
+
+.inputArea {
+    display: flex;
+    align-items: flex-end;
+    gap: 0.5rem;
+    padding: 0.75rem 1rem;
+    border-top: 1px solid $gray-200;
+    background-color: $white;
+}
+
+.chatInput {
+    flex: 1;
+    resize: none;
+    border: 1px solid $gray-200;
+    border-radius: 0.75rem;
+    padding: 0.625rem 0.875rem;
+    font-size: $font-size-sm;
+    line-height: 1.5;
+    color: $gray-900;
+    background-color: $gray-50;
+    min-height: 2.5rem;
+    max-height: 8rem;
+    overflow-y: auto;
+    transition: border-color 0.15s ease;
+
+    &::placeholder {
+        color: $gray-400;
+    }
+
+    &:focus {
+        outline: none;
+        border-color: $primary-blue;
+        background-color: $white;
+        box-shadow: 0 0 0 3px rgba($primary-blue, 0.1);
+    }
+
+    &:disabled {
+        opacity: 0.6;
+    }
+}
+
+.sendButton {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 2.5rem;
+    height: 2.5rem;
+    border: none;
+    border-radius: 50%;
+    background: linear-gradient(135deg, $primary-blue 0%, $primary-purple 100%);
+    color: $white;
+    cursor: pointer;
+    flex-shrink: 0;
+    transition: all 0.2s ease;
+
+    &:hover:not(:disabled) {
+        transform: translateY(-1px);
+        box-shadow: 0 2px 8px rgba($primary-blue, 0.3);
+    }
+
+    &:disabled {
+        opacity: 0.4;
+        cursor: not-allowed;
+    }
+}
+
+.stopButton {
+    background: $error;
+
+    &:hover:not(:disabled) {
+        box-shadow: 0 2px 8px rgba($error, 0.3);
+    }
+}
+
+// ─── Animations ───
+
+.spinning {
+    animation: spin 1s linear infinite;
+}
+
+@keyframes spin {
+    from { transform: rotate(0deg); }
+    to { transform: rotate(360deg); }
+}

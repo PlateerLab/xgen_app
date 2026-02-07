@@ -1,0 +1,1077 @@
+'use client';
+
+import React, { useState, useEffect, useCallback, useRef } from 'react';
+import { useRouter } from 'next/navigation';
+import {
+    FiPlay,
+    FiSquare,
+    FiPause,
+    FiSave,
+    FiList,
+    FiSettings,
+    FiChevronLeft,
+    FiChevronRight,
+    FiRefreshCw,
+    FiTrash2,
+    FiEdit2,
+    FiCopy,
+    FiDownload,
+    FiUpload,
+    FiEye,
+    FiEyeOff,
+    FiTarget,
+    FiGlobe,
+    FiExternalLink,
+    FiMonitor,
+} from 'react-icons/fi';
+import BrowserPreview from './components/BrowserPreview';
+import TauriBrowserPreview from './components/TauriBrowserPreview';
+import ActionList from './components/ActionList';
+import ActionEditor from './components/ActionEditor';
+import ScenarioList from './components/ScenarioList';
+import SaveScenarioModal from './components/SaveScenarioModal';
+import ExecuteScenarioModal from './components/ExecuteScenarioModal';
+import EditScenarioModal from './components/EditScenarioModal';
+import ExecutionStatusPanel from './components/ExecutionStatusPanel';
+import ExecutionLogsPanel from './components/ExecutionLogsPanel';
+import { useRecordingWindow } from './hooks/useRecordingWindow';
+import { useTauriMCPRecording } from './hooks/useTauriMCPRecording';
+import { useRecordingWebSocket } from './hooks/useRecordingWebSocket';
+import {
+    startRecording,
+    stopRecording,
+    pauseRecording,
+    resumeRecording,
+    getRecordingStatus,
+    getRecordedActions,
+    updateAction,
+    deleteAction,
+    saveScenario,
+    listScenarios,
+    testSelector,
+} from './api/scenarioRecorderAPI';
+import { isTauri } from '@/app/_common/api/core/platform';
+import type { RecordedAction, Scenario, RecordingSession } from './types';
+import styles from './ScenarioRecorder.module.scss';
+
+type RecordingMode = 'popup' | 'mcp' | 'tauri-mcp';
+
+const ScenarioRecorderPage: React.FC = () => {
+    const router = useRouter();
+
+    // Recording state
+    const [isRecording, setIsRecording] = useState(false);
+    const [isPaused, setIsPaused] = useState(false);
+    const [sessionId, setSessionId] = useState<string | null>(null);
+    const [mcpSessionId, setMcpSessionId] = useState<string>('');
+
+    // Actions state
+    const [actions, setActions] = useState<RecordedAction[]>([]);
+    const [selectedAction, setSelectedAction] = useState<RecordedAction | null>(null);
+
+    // Scenarios state
+    const [scenarios, setScenarios] = useState<Scenario[]>([]);
+    const [selectedScenario, setSelectedScenario] = useState<Scenario | null>(null);
+
+    // UI state
+    const [activePanel, setActivePanel] = useState<'actions' | 'scenarios' | 'logs'>('actions');
+    const [showBrowserPreview, setShowBrowserPreview] = useState(true);
+    const [showSaveModal, setShowSaveModal] = useState(false);
+    const [showExecuteModal, setShowExecuteModal] = useState(false);
+    const [executeScenarioInfo, setExecuteScenarioInfo] = useState<{ id: string; name: string } | null>(null);
+    const [showEditModal, setShowEditModal] = useState(false);
+    const [editScenarioId, setEditScenarioId] = useState<string | null>(null);
+    const [currentExecutionId, setCurrentExecutionId] = useState<string | null>(null);
+    const [currentUrl, setCurrentUrl] = useState('');
+    const [startUrl, setStartUrl] = useState('');
+    const [isLoading, setIsLoading] = useState(false);
+    const [error, setError] = useState<string | null>(null);
+
+    // Recording mode: 'popup' | 'mcp' | 'tauri-mcp'
+    const [recordingMode, setRecordingMode] = useState<RecordingMode>(() => {
+        // Tauri 환경이면 기본 tauri-mcp, 아니면 popup
+        if (typeof window !== 'undefined' && isTauri()) return 'tauri-mcp';
+        return 'popup';
+    });
+
+    // Tauri 환경 감지 상태
+    const [isTauriEnv, setIsTauriEnv] = useState(false);
+    useEffect(() => {
+        setIsTauriEnv(isTauri());
+    }, []);
+
+    // Refs
+    const pollingRef = useRef<NodeJS.Timeout | null>(null);
+    const actionIdCounter = useRef<number>(0);
+    const receivedActionIds = useRef<Set<string>>(new Set());
+    const fileInputRef = useRef<HTMLInputElement>(null);
+
+    // MCP 모드용 WebSocket 훅
+    const { isConnected: isWsConnected, connectionStatus } = useRecordingWebSocket({
+        sessionId: sessionId,
+        enabled: recordingMode === 'mcp' && isRecording && !!sessionId,
+        onAction: (action) => {
+            if (!receivedActionIds.current.has(action.action_id)) {
+                receivedActionIds.current.add(action.action_id);
+                setActions((prev) => [...prev, action]);
+            }
+        },
+        onStatusUpdate: (status) => {
+            if (status.current_url) {
+                setCurrentUrl(status.current_url);
+            }
+        },
+        onError: (errorMsg) => {
+            console.error('WebSocket error:', errorMsg);
+        },
+        onConnect: () => {
+            console.log('WebSocket connected for recording session');
+        },
+        onDisconnect: () => {
+            console.log('WebSocket disconnected');
+        },
+    });
+
+    // 팝업 윈도우 기반 녹화 훅
+    const {
+        isOpen: isPopupOpen,
+        isRecording: isPopupRecording,
+        currentUrl: popupCurrentUrl,
+        openRecordingWindow,
+        closeRecordingWindow,
+        pauseRecording: pausePopupRecording,
+        resumeRecording: resumePopupRecording,
+    } = useRecordingWindow({
+        onAction: (partialAction) => {
+            const newAction: RecordedAction = {
+                action_id: partialAction.action_id || `action_${Date.now()}_${++actionIdCounter.current}`,
+                type: partialAction.type || 'click',
+                selector: partialAction.selector || '',
+                selector_alternatives: partialAction.selector_alternatives || [],
+                value: partialAction.value,
+                value_type: 'literal',
+                timestamp: partialAction.timestamp || new Date().toISOString(),
+                element_tag: partialAction.element_tag,
+                element_text: partialAction.element_text,
+                wait_after: partialAction.wait_after ?? 0,
+                only_if_confirmed: partialAction.only_if_confirmed ?? false,
+            };
+            setActions((prev) => [...prev, newAction]);
+        },
+        onReady: (url) => {
+            setCurrentUrl(url);
+            setIsRecording(true);
+        },
+        onNavigate: (url) => {
+            setCurrentUrl(url);
+        },
+        onError: (errorMsg) => {
+            setError(errorMsg);
+        },
+        onClose: () => {
+            setIsRecording(false);
+            setIsPaused(false);
+        },
+    });
+
+    // Tauri MCP 녹화 훅
+    const {
+        isOpen: isTauriMCPOpen,
+        isRecording: isTauriMCPRecording,
+        currentUrl: tauriMCPUrl,
+        screenshot: tauriMCPScreenshot,
+        startRecording: startTauriMCPRecording,
+        stopRecording: stopTauriMCPRecording,
+        pauseRecording: pauseTauriMCPRecording,
+        resumeRecording: resumeTauriMCPRecording,
+        closeBrowser: closeTauriMCPBrowser,
+    } = useTauriMCPRecording({
+        onAction: (partialAction) => {
+            const newAction: RecordedAction = {
+                action_id: partialAction.action_id || `action_${Date.now()}_${++actionIdCounter.current}`,
+                type: partialAction.type || 'click',
+                selector: partialAction.selector || '',
+                selector_alternatives: partialAction.selector_alternatives || [],
+                value: partialAction.value,
+                value_type: 'literal',
+                timestamp: partialAction.timestamp || new Date().toISOString(),
+                element_tag: partialAction.element_tag,
+                element_text: partialAction.element_text,
+                wait_after: partialAction.wait_after ?? 0,
+                only_if_confirmed: partialAction.only_if_confirmed ?? false,
+            };
+            setActions((prev) => [...prev, newAction]);
+        },
+        onReady: (url) => {
+            setCurrentUrl(url);
+            setIsRecording(true);
+        },
+        onNavigate: (url) => {
+            setCurrentUrl(url);
+        },
+        onError: (errorMsg) => {
+            setError(errorMsg);
+        },
+        onClose: () => {
+            setIsRecording(false);
+            setIsPaused(false);
+        },
+    });
+
+    // Load scenarios on mount
+    useEffect(() => {
+        loadScenarios();
+    }, []);
+
+    // Fallback polling when WebSocket is not connected (MCP mode only)
+    useEffect(() => {
+        if (isWsConnected) {
+            if (pollingRef.current) {
+                clearInterval(pollingRef.current);
+                pollingRef.current = null;
+            }
+            return;
+        }
+
+        if (recordingMode === 'mcp' && isRecording && sessionId && !isPaused) {
+            pollingRef.current = setInterval(async () => {
+                try {
+                    const actionsData = await getRecordedActions(sessionId);
+                    if (actionsData.success) {
+                        const newActions = actionsData.actions.filter(
+                            (a: RecordedAction) => !receivedActionIds.current.has(a.action_id)
+                        );
+                        newActions.forEach((a: RecordedAction) => receivedActionIds.current.add(a.action_id));
+                        if (newActions.length > 0) {
+                            setActions((prev) => [...prev, ...newActions]);
+                        }
+                    }
+                } catch (err) {
+                    console.error('Failed to fetch actions:', err);
+                }
+            }, 3000);
+        }
+
+        return () => {
+            if (pollingRef.current) {
+                clearInterval(pollingRef.current);
+                pollingRef.current = null;
+            }
+        };
+    }, [recordingMode, isRecording, sessionId, isPaused, isWsConnected]);
+
+    const loadScenarios = async () => {
+        try {
+            const response = await listScenarios();
+            if (response.success) {
+                setScenarios(response.scenarios);
+            }
+        } catch (err) {
+            console.error('Failed to load scenarios:', err);
+        }
+    };
+
+    const handleStartRecording = async () => {
+        setError(null);
+
+        if (recordingMode === 'tauri-mcp') {
+            // Tauri MCP 모드
+            if (!startUrl) {
+                setError('Start URL is required');
+                return;
+            }
+            setActions([]);
+            setSelectedAction(null);
+            actionIdCounter.current = 0;
+            await startTauriMCPRecording(startUrl);
+            return;
+        }
+
+        if (recordingMode === 'popup') {
+            // 팝업 윈도우 모드
+            if (!startUrl) {
+                setError('Start URL is required for popup recording');
+                return;
+            }
+            setActions([]);
+            setSelectedAction(null);
+            actionIdCounter.current = 0;
+            openRecordingWindow(startUrl);
+            return;
+        }
+
+        // MCP 모드
+        if (!mcpSessionId) {
+            setError('MCP Session ID is required');
+            return;
+        }
+
+        setIsLoading(true);
+
+        try {
+            const response = await startRecording({
+                mcp_session_id: mcpSessionId,
+                start_url: startUrl || undefined,
+            });
+
+            if (response.success) {
+                setSessionId(response.session_id);
+                setIsRecording(true);
+                setIsPaused(false);
+                setActions([]);
+                setSelectedAction(null);
+                receivedActionIds.current.clear();
+            } else {
+                setError(response.message || 'Failed to start recording');
+            }
+        } catch (err) {
+            setError(err instanceof Error ? err.message : 'Failed to start recording');
+        } finally {
+            setIsLoading(false);
+        }
+    };
+
+    const handleStopRecording = async () => {
+        if (recordingMode === 'tauri-mcp') {
+            await stopTauriMCPRecording();
+            setIsRecording(false);
+            setIsPaused(false);
+            return;
+        }
+
+        if (recordingMode === 'popup') {
+            closeRecordingWindow();
+            setIsRecording(false);
+            setIsPaused(false);
+            return;
+        }
+
+        // MCP 모드
+        if (!sessionId) return;
+
+        setIsLoading(true);
+        try {
+            const response = await stopRecording({ session_id: sessionId });
+
+            if (response.success) {
+                setIsRecording(false);
+                setIsPaused(false);
+                setActions(response.actions || []);
+            }
+        } catch (err) {
+            setError(err instanceof Error ? err.message : 'Failed to stop recording');
+        } finally {
+            setIsLoading(false);
+        }
+    };
+
+    const handlePauseRecording = async () => {
+        if (recordingMode === 'tauri-mcp') {
+            if (isPaused) {
+                resumeTauriMCPRecording();
+                setIsPaused(false);
+            } else {
+                pauseTauriMCPRecording();
+                setIsPaused(true);
+            }
+            return;
+        }
+
+        if (recordingMode === 'popup') {
+            if (isPaused) {
+                resumePopupRecording();
+                setIsPaused(false);
+            } else {
+                pausePopupRecording();
+                setIsPaused(true);
+            }
+            return;
+        }
+
+        // MCP 모드
+        if (!sessionId) return;
+
+        try {
+            if (isPaused) {
+                await resumeRecording(sessionId);
+                setIsPaused(false);
+            } else {
+                await pauseRecording(sessionId);
+                setIsPaused(true);
+            }
+        } catch (err) {
+            setError(err instanceof Error ? err.message : 'Failed to pause/resume recording');
+        }
+    };
+
+    const handleSaveScenario = async (name: string, description: string, tags: string[]) => {
+        if (actions.length === 0) {
+            setError('No actions to save');
+            return;
+        }
+
+        setIsLoading(true);
+        try {
+            const isLocalMode = recordingMode === 'popup' || recordingMode === 'tauri-mcp';
+            const scenarioData = isLocalMode ? {
+                name,
+                description,
+                base_url: startUrl || currentUrl,
+                tags,
+                scenario: {
+                    scenario_id: `scenario_${Date.now()}`,
+                    name,
+                    description,
+                    version: '1.0.0',
+                    created_at: new Date().toISOString(),
+                    updated_at: new Date().toISOString(),
+                    base_url: startUrl || currentUrl,
+                    phases: [{
+                        phase_id: `phase_${Date.now()}`,
+                        name: 'Main',
+                        type: 'custom' as const,
+                        actions: actions,
+                        loop: false,
+                        require_user_confirmation: false,
+                    }],
+                    settings: {
+                        screenshot_on_error: true,
+                        screenshot_on_success: false,
+                        retry_on_failure: 0,
+                        timeout_per_action: 30000,
+                        headless: false,
+                        viewport_width: 1920,
+                        viewport_height: 1080,
+                    },
+                    tags,
+                },
+            } : {
+                session_id: sessionId || undefined,
+                name,
+                description,
+                base_url: startUrl || currentUrl,
+                tags,
+            };
+
+            const response = await saveScenario(scenarioData);
+
+            if (response.success) {
+                setShowSaveModal(false);
+                loadScenarios();
+                setActivePanel('scenarios');
+            } else {
+                setError(response.message || 'Failed to save scenario');
+            }
+        } catch (err) {
+            setError(err instanceof Error ? err.message : 'Failed to save scenario');
+        } finally {
+            setIsLoading(false);
+        }
+    };
+
+    const handleActionSelect = (action: RecordedAction) => {
+        setSelectedAction(action);
+    };
+
+    const handleActionUpdate = async (actionId: string, updates: Partial<RecordedAction>) => {
+        const isLocalMode = recordingMode === 'popup' || recordingMode === 'tauri-mcp';
+        if (isLocalMode || !sessionId) {
+            setActions((prev) =>
+                prev.map((a) =>
+                    a.action_id === actionId ? { ...a, ...updates } : a
+                )
+            );
+
+            if (selectedAction?.action_id === actionId) {
+                setSelectedAction((prev) =>
+                    prev ? { ...prev, ...updates } : null
+                );
+            }
+            return;
+        }
+
+        // MCP 모드에서는 서버에도 업데이트
+        try {
+            const response = await updateAction({
+                session_id: sessionId,
+                action_id: actionId,
+                updates,
+            });
+
+            if (response.success) {
+                setActions((prev) =>
+                    prev.map((a) =>
+                        a.action_id === actionId ? { ...a, ...updates } : a
+                    )
+                );
+
+                if (selectedAction?.action_id === actionId) {
+                    setSelectedAction((prev) =>
+                        prev ? { ...prev, ...updates } : null
+                    );
+                }
+            }
+        } catch (err) {
+            setError(err instanceof Error ? err.message : 'Failed to update action');
+        }
+    };
+
+    const handleActionDelete = async (actionId: string) => {
+        const isLocalMode = recordingMode === 'popup' || recordingMode === 'tauri-mcp';
+        if (isLocalMode || !sessionId) {
+            setActions((prev) => prev.filter((a) => a.action_id !== actionId));
+
+            if (selectedAction?.action_id === actionId) {
+                setSelectedAction(null);
+            }
+            return;
+        }
+
+        // MCP 모드에서는 서버에도 삭제 요청
+        try {
+            const response = await deleteAction(sessionId, actionId);
+
+            if (response.success) {
+                setActions((prev) => prev.filter((a) => a.action_id !== actionId));
+
+                if (selectedAction?.action_id === actionId) {
+                    setSelectedAction(null);
+                }
+            }
+        } catch (err) {
+            setError(err instanceof Error ? err.message : 'Failed to delete action');
+        }
+    };
+
+    const handleTestSelector = async (selector: string) => {
+        if (!mcpSessionId) {
+            setError('MCP Session ID is required');
+            return null;
+        }
+
+        try {
+            const response = await testSelector({
+                mcp_session_id: mcpSessionId,
+                selector,
+            });
+            return response;
+        } catch (err) {
+            setError(err instanceof Error ? err.message : 'Failed to test selector');
+            return null;
+        }
+    };
+
+    const handleScenarioSelect = (scenario: Scenario) => {
+        setSelectedScenario(scenario);
+    };
+
+    // JSON Import Handler
+    const handleImportClick = () => {
+        fileInputRef.current?.click();
+    };
+
+    const handleFileImport = async (event: React.ChangeEvent<HTMLInputElement>) => {
+        const file = event.target.files?.[0];
+        if (!file) return;
+
+        try {
+            const text = await file.text();
+            const imported = JSON.parse(text);
+
+            let importedActions: RecordedAction[] = [];
+
+            if (imported.phases && Array.isArray(imported.phases)) {
+                importedActions = imported.phases.flatMap((phase: any) => phase.actions || []);
+                if (imported.base_url) {
+                    setStartUrl(imported.base_url);
+                }
+            } else if (Array.isArray(imported)) {
+                importedActions = imported;
+            } else if (imported.actions && Array.isArray(imported.actions)) {
+                importedActions = imported.actions;
+            }
+
+            if (importedActions.length === 0) {
+                setError('No valid actions found in the imported file');
+                return;
+            }
+
+            const normalizedActions: RecordedAction[] = importedActions.map((action: any, index: number) => ({
+                action_id: action.action_id || `imported_${Date.now()}_${index}`,
+                type: action.type || 'click',
+                timestamp: action.timestamp || new Date().toISOString(),
+                selector: action.selector || '',
+                selector_alternatives: action.selector_alternatives || [],
+                value: action.value,
+                value_type: action.value_type || 'literal',
+                value_key: action.value_key,
+                env_var: action.env_var,
+                url: action.url,
+                wait_after: action.wait_after ?? 500,
+                wait_for_selector: action.wait_for_selector,
+                only_if_confirmed: action.only_if_confirmed ?? false,
+                element_tag: action.element_tag,
+                element_text: action.element_text,
+                name: action.name,
+                description: action.description,
+            }));
+
+            setActions(normalizedActions);
+            setSelectedAction(null);
+            setActivePanel('actions');
+            setError(null);
+
+            if (fileInputRef.current) {
+                fileInputRef.current.value = '';
+            }
+
+            console.log(`Imported ${normalizedActions.length} actions from ${file.name}`);
+        } catch (err) {
+            console.error('Import error:', err);
+            setError(err instanceof Error ? `Import failed: ${err.message}` : 'Failed to import scenario file');
+
+            if (fileInputRef.current) {
+                fileInputRef.current.value = '';
+            }
+        }
+    };
+
+    const handleExecuteScenario = (scenarioId: string) => {
+        const scenario = scenarios.find((s: Scenario) => s.scenario_id === scenarioId);
+        if (scenario) {
+            setExecuteScenarioInfo({ id: scenarioId, name: scenario.name });
+            setShowExecuteModal(true);
+        }
+    };
+
+    const handleExecutionStarted = (executionId: string) => {
+        console.log('Execution started:', executionId);
+        setCurrentExecutionId(executionId);
+        setShowExecuteModal(false);
+    };
+
+    const handleExecutionComplete = (success: boolean) => {
+        console.log('Execution complete:', success ? 'Success' : 'Failed');
+    };
+
+    const handleExecutionRetry = () => {
+        if (executeScenarioInfo) {
+            setCurrentExecutionId(null);
+            setShowExecuteModal(true);
+        }
+    };
+
+    const handleEditScenario = (scenarioId: string) => {
+        setEditScenarioId(scenarioId);
+        setShowEditModal(true);
+    };
+
+    const handleScenarioSaved = () => {
+        loadScenarios();
+    };
+
+    // 녹화 활성 여부 (모든 모드 공통)
+    const isAnyRecordingActive = isRecording || isPopupOpen || isTauriMCPOpen;
+
+    // Start 버튼 비활성 조건
+    const isStartDisabled =
+        isLoading ||
+        (recordingMode === 'mcp' && !mcpSessionId) ||
+        ((recordingMode === 'popup' || recordingMode === 'tauri-mcp') && !startUrl);
+
+    return (
+        <div className={styles.container}>
+            {/* Header */}
+            <header className={styles.header}>
+                <div className={styles.headerLeft}>
+                    <h1 className={styles.title}>Scenario Recorder</h1>
+                    <span className={styles.subtitle}>
+                        {isRecording
+                            ? isPaused
+                                ? 'Recording Paused'
+                                : 'Recording...'
+                            : 'Ready to Record'}
+                    </span>
+                </div>
+
+                <div className={styles.headerCenter}>
+                    {/* Recording Mode Toggle */}
+                    <div className={styles.modeToggle}>
+                        <button
+                            className={`${styles.modeButton} ${recordingMode === 'popup' ? styles.active : ''}`}
+                            onClick={() => setRecordingMode('popup')}
+                            disabled={isAnyRecordingActive}
+                            title="실시간 팝업 윈도우 모드"
+                        >
+                            <FiExternalLink />
+                            Popup
+                        </button>
+                        <button
+                            className={`${styles.modeButton} ${recordingMode === 'mcp' ? styles.active : ''}`}
+                            onClick={() => setRecordingMode('mcp')}
+                            disabled={isAnyRecordingActive}
+                            title="MCP 세션 기반 모드 (서버)"
+                        >
+                            <FiTarget />
+                            MCP
+                        </button>
+                        {isTauriEnv && (
+                            <button
+                                className={`${styles.modeButton} ${recordingMode === 'tauri-mcp' ? styles.active : ''}`}
+                                onClick={() => setRecordingMode('tauri-mcp')}
+                                disabled={isAnyRecordingActive}
+                                title="로컬 Playwright MCP 모드 (Tauri)"
+                            >
+                                <FiMonitor />
+                                Local
+                            </button>
+                        )}
+                    </div>
+
+                    <div className={styles.urlBar}>
+                        <FiGlobe className={styles.urlIcon} />
+                        <input
+                            type="text"
+                            placeholder="Enter start URL..."
+                            value={startUrl}
+                            onChange={(e) => setStartUrl(e.target.value)}
+                            className={styles.urlInput}
+                            disabled={isAnyRecordingActive}
+                        />
+                    </div>
+
+                    {recordingMode === 'mcp' && (
+                        <div className={styles.sessionBar}>
+                            <input
+                                type="text"
+                                placeholder="MCP Session ID"
+                                value={mcpSessionId}
+                                onChange={(e) => setMcpSessionId(e.target.value)}
+                                className={styles.sessionInput}
+                                disabled={isRecording}
+                            />
+                        </div>
+                    )}
+
+                    {/* Popup Status Indicator */}
+                    {recordingMode === 'popup' && isPopupOpen && (
+                        <div className={styles.popupStatus}>
+                            <span className={isPopupRecording ? styles.recordingDot : styles.pausedDot} />
+                            <span>{isPopupRecording ? 'Recording' : 'Paused'}</span>
+                            {popupCurrentUrl && (
+                                <span className={styles.popupUrl} title={popupCurrentUrl}>
+                                    {popupCurrentUrl.length > 40 ? popupCurrentUrl.substring(0, 40) + '...' : popupCurrentUrl}
+                                </span>
+                            )}
+                        </div>
+                    )}
+
+                    {/* Tauri MCP Status Indicator */}
+                    {recordingMode === 'tauri-mcp' && isTauriMCPOpen && (
+                        <div className={styles.popupStatus}>
+                            <span className={isTauriMCPRecording ? styles.recordingDot : styles.pausedDot} />
+                            <span>{isTauriMCPRecording ? 'Recording (Local)' : 'Paused'}</span>
+                            {tauriMCPUrl && (
+                                <span className={styles.popupUrl} title={tauriMCPUrl}>
+                                    {tauriMCPUrl.length > 40 ? tauriMCPUrl.substring(0, 40) + '...' : tauriMCPUrl}
+                                </span>
+                            )}
+                        </div>
+                    )}
+
+                    {/* MCP Mode Status Indicator */}
+                    {recordingMode === 'mcp' && isRecording && (
+                        <div className={styles.popupStatus}>
+                            <span className={isWsConnected ? styles.recordingDot : styles.pausedDot} />
+                            <span>{isWsConnected ? 'Live' : 'Polling'}</span>
+                            {currentUrl && (
+                                <span className={styles.popupUrl} title={currentUrl}>
+                                    {currentUrl.length > 40 ? currentUrl.substring(0, 40) + '...' : currentUrl}
+                                </span>
+                            )}
+                        </div>
+                    )}
+                </div>
+
+                <div className={styles.headerRight}>
+                    {!isAnyRecordingActive ? (
+                        <button
+                            className={`${styles.controlButton} ${styles.startButton}`}
+                            onClick={handleStartRecording}
+                            disabled={isStartDisabled}
+                        >
+                            <FiPlay />
+                            {recordingMode === 'popup'
+                                ? 'Open & Record'
+                                : recordingMode === 'tauri-mcp'
+                                    ? 'Start Local'
+                                    : 'Start Recording'}
+                        </button>
+                    ) : (
+                        <>
+                            <button
+                                className={`${styles.controlButton} ${styles.pauseButton}`}
+                                onClick={handlePauseRecording}
+                                disabled={isLoading}
+                            >
+                                {isPaused ? <FiPlay /> : <FiPause />}
+                                {isPaused ? 'Resume' : 'Pause'}
+                            </button>
+                            <button
+                                className={`${styles.controlButton} ${styles.stopButton}`}
+                                onClick={handleStopRecording}
+                                disabled={isLoading}
+                            >
+                                <FiSquare />
+                                Stop
+                            </button>
+                            {recordingMode === 'tauri-mcp' && (
+                                <button
+                                    className={`${styles.controlButton} ${styles.stopButton}`}
+                                    onClick={closeTauriMCPBrowser}
+                                    title="Close Playwright browser"
+                                >
+                                    <FiSquare />
+                                    Close
+                                </button>
+                            )}
+                        </>
+                    )}
+
+                    <button
+                        className={`${styles.controlButton} ${styles.importButton}`}
+                        onClick={handleImportClick}
+                        disabled={isRecording}
+                        title="Import scenario from JSON file (Chrome Extension export)"
+                    >
+                        <FiUpload />
+                        Import
+                    </button>
+                    <button
+                        className={`${styles.controlButton} ${styles.saveButton}`}
+                        onClick={() => setShowSaveModal(true)}
+                        disabled={actions.length === 0}
+                    >
+                        <FiSave />
+                        Save
+                    </button>
+
+                    {/* Hidden file input for JSON import */}
+                    <input
+                        ref={fileInputRef}
+                        type="file"
+                        accept=".json,application/json"
+                        onChange={handleFileImport}
+                        style={{ display: 'none' }}
+                    />
+                </div>
+            </header>
+
+            {/* Error Message */}
+            {error && (
+                <div className={styles.errorBanner}>
+                    <span>{error}</span>
+                    <button onClick={() => setError(null)}>&times;</button>
+                </div>
+            )}
+
+            {/* Main Content */}
+            <main className={styles.main}>
+                {/* Left Panel - Browser Preview */}
+                {showBrowserPreview && (
+                    <div className={styles.browserPanel}>
+                        <div className={styles.panelHeader}>
+                            <h2>
+                                {recordingMode === 'tauri-mcp'
+                                    ? 'Local Browser Preview'
+                                    : recordingMode === 'popup'
+                                        ? 'Recording Info'
+                                        : 'Browser Preview'}
+                            </h2>
+                            <button
+                                className={styles.toggleButton}
+                                onClick={() => setShowBrowserPreview(false)}
+                            >
+                                <FiEyeOff />
+                            </button>
+                        </div>
+                        {recordingMode === 'tauri-mcp' ? (
+                            <TauriBrowserPreview
+                                screenshot={tauriMCPScreenshot}
+                                currentUrl={tauriMCPUrl}
+                                isRecording={isTauriMCPRecording}
+                            />
+                        ) : recordingMode === 'popup' ? (
+                            <div className={styles.popupModeInfo}>
+                                <div className={styles.infoCard}>
+                                    <FiExternalLink className={styles.infoIcon} />
+                                    <h3>Popup Recording Mode</h3>
+                                    <p>
+                                        녹화를 시작하면 새 브라우저 창이 열립니다.
+                                        해당 창에서 수행하는 모든 클릭, 입력 액션이 자동으로 캡처됩니다.
+                                    </p>
+                                    {isPopupOpen && (
+                                        <div className={styles.popupActiveStatus}>
+                                            <span className={styles.statusDot} />
+                                            <span>Recording window is active</span>
+                                        </div>
+                                    )}
+                                    <ul className={styles.infoList}>
+                                        <li>클릭, 입력, 선택 이벤트 자동 캡처</li>
+                                        <li>실시간 셀렉터 생성 및 대안 제시</li>
+                                        <li>액션별 값 타입 설정 (고정값, Excel 컬럼, 변수)</li>
+                                        <li>녹화 중 일시정지/재개 가능</li>
+                                    </ul>
+                                    {!isPopupOpen && startUrl && (
+                                        <button
+                                            className={styles.quickStartButton}
+                                            onClick={handleStartRecording}
+                                        >
+                                            <FiPlay />
+                                            Start Recording: {startUrl.substring(0, 30)}...
+                                        </button>
+                                    )}
+                                </div>
+                            </div>
+                        ) : (
+                            <BrowserPreview
+                                mcpSessionId={mcpSessionId}
+                                currentUrl={currentUrl}
+                                onUrlChange={setCurrentUrl}
+                                isRecording={isRecording}
+                            />
+                        )}
+                    </div>
+                )}
+
+                {!showBrowserPreview && (
+                    <button
+                        className={styles.showBrowserButton}
+                        onClick={() => setShowBrowserPreview(true)}
+                    >
+                        <FiEye />
+                    </button>
+                )}
+
+                {/* Center Panel - Actions or Scenarios */}
+                <div className={styles.centerPanel}>
+                    <div className={styles.panelTabs}>
+                        <button
+                            className={`${styles.panelTab} ${activePanel === 'actions' ? styles.active : ''}`}
+                            onClick={() => setActivePanel('actions')}
+                        >
+                            <FiList />
+                            Actions ({actions.length})
+                        </button>
+                        <button
+                            className={`${styles.panelTab} ${activePanel === 'scenarios' ? styles.active : ''}`}
+                            onClick={() => setActivePanel('scenarios')}
+                        >
+                            <FiList />
+                            Scenarios ({scenarios.length})
+                        </button>
+                        <button
+                            className={`${styles.panelTab} ${activePanel === 'logs' ? styles.active : ''}`}
+                            onClick={() => setActivePanel('logs')}
+                        >
+                            <FiList />
+                            Logs
+                        </button>
+                    </div>
+
+                    <div className={styles.panelContent}>
+                        {activePanel === 'actions' && (
+                            <ActionList
+                                actions={actions}
+                                selectedAction={selectedAction}
+                                onActionSelect={handleActionSelect}
+                                onActionDelete={handleActionDelete}
+                                isRecording={isRecording}
+                            />
+                        )}
+                        {activePanel === 'scenarios' && (
+                            <ScenarioList
+                                scenarios={scenarios}
+                                selectedScenario={selectedScenario}
+                                onScenarioSelect={handleScenarioSelect}
+                                onScenarioExecute={handleExecuteScenario}
+                                onScenarioEdit={handleEditScenario}
+                                onRefresh={loadScenarios}
+                            />
+                        )}
+                        {activePanel === 'logs' && (
+                            <ExecutionLogsPanel
+                                scenarioId={selectedScenario?.scenario_id}
+                            />
+                        )}
+                    </div>
+                </div>
+
+                {/* Right Panel - Action Editor */}
+                <div className={styles.rightPanel}>
+                    <div className={styles.panelHeader}>
+                        <h2>
+                            {selectedAction
+                                ? `Edit Action: ${selectedAction.type}`
+                                : 'Action Details'}
+                        </h2>
+                    </div>
+                    <ActionEditor
+                        action={selectedAction}
+                        onUpdate={handleActionUpdate}
+                        onTestSelector={handleTestSelector}
+                        disabled={isRecording && !isPaused}
+                    />
+                </div>
+            </main>
+
+            {/* Save Modal */}
+            {showSaveModal && (
+                <SaveScenarioModal
+                    onSave={handleSaveScenario}
+                    onClose={() => setShowSaveModal(false)}
+                    isLoading={isLoading}
+                />
+            )}
+
+            {/* Execute Modal */}
+            {showExecuteModal && executeScenarioInfo && (
+                <ExecuteScenarioModal
+                    scenarioId={executeScenarioInfo.id}
+                    scenarioName={executeScenarioInfo.name}
+                    onClose={() => {
+                        setShowExecuteModal(false);
+                        if (!currentExecutionId) {
+                            setExecuteScenarioInfo(null);
+                        }
+                    }}
+                    onExecutionStarted={handleExecutionStarted}
+                />
+            )}
+
+            {/* Edit Modal */}
+            {showEditModal && editScenarioId && (
+                <EditScenarioModal
+                    scenarioId={editScenarioId}
+                    onClose={() => {
+                        setShowEditModal(false);
+                        setEditScenarioId(null);
+                    }}
+                    onSaved={handleScenarioSaved}
+                />
+            )}
+
+            {/* Execution Status Panel */}
+            {currentExecutionId && (
+                <ExecutionStatusPanel
+                    executionId={currentExecutionId}
+                    onClose={() => setCurrentExecutionId(null)}
+                    onComplete={handleExecutionComplete}
+                    onRetry={handleExecutionRetry}
+                />
+            )}
+        </div>
+    );
+};
+
+export default ScenarioRecorderPage;

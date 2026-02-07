@@ -67,19 +67,39 @@ done
 
 cd "$PROJECT_ROOT/src-tauri"
 
-# tauri.conf.json에서 환경변수 치환
+# 설정 파일 경로
 TAURI_CONF="$PROJECT_ROOT/src-tauri/tauri.conf.json"
 TAURI_CONF_BACKUP="$PROJECT_ROOT/src-tauri/tauri.conf.json.backup"
+CAPABILITIES_FILE="$PROJECT_ROOT/src-tauri/capabilities/default.json"
+CAPABILITIES_BACKUP="$PROJECT_ROOT/src-tauri/capabilities/default.json.backup"
 
 # 기본값 설정 (환경변수가 없으면)
 TAURI_DEV_URL="${TAURI_DEV_URL:-https://xgen.x2bee.com}"
 
-# 백업 및 환경변수 치환
-if grep -q "\$TAURI_DEV_URL" "$TAURI_CONF"; then
-    echo "[INFO] Substituting \$TAURI_DEV_URL with: $TAURI_DEV_URL"
+# TAURI_DEV_URL에서 도메인 추출
+TAURI_REMOTE_DOMAIN=$(echo "$TAURI_DEV_URL" | sed -E 's|^https?://([^:/]+).*|\1|')
+echo "[INFO] Extracted domain: $TAURI_REMOTE_DOMAIN"
+
+# tauri.conf.json 환경변수 치환
+if grep -q "\$TAURI_DEV_URL\|\$TAURI_REMOTE_DOMAIN" "$TAURI_CONF"; then
+    echo "[INFO] Substituting environment variables in tauri.conf.json"
+    echo "  - TAURI_DEV_URL: $TAURI_DEV_URL"
+    echo "  - TAURI_REMOTE_DOMAIN: $TAURI_REMOTE_DOMAIN"
+
     cp "$TAURI_CONF" "$TAURI_CONF_BACKUP"
     sed -i.tmp "s|\$TAURI_DEV_URL|$TAURI_DEV_URL|g" "$TAURI_CONF"
+    sed -i.tmp "s|\$TAURI_REMOTE_DOMAIN|$TAURI_REMOTE_DOMAIN|g" "$TAURI_CONF"
     rm -f "$TAURI_CONF.tmp"
+fi
+
+# capabilities/default.json 환경변수 치환
+if grep -q "\$TAURI_REMOTE_DOMAIN" "$CAPABILITIES_FILE"; then
+    echo "[INFO] Substituting environment variables in capabilities/default.json"
+    echo "  - TAURI_REMOTE_DOMAIN: $TAURI_REMOTE_DOMAIN"
+
+    cp "$CAPABILITIES_FILE" "$CAPABILITIES_BACKUP"
+    sed -i.tmp "s|\$TAURI_REMOTE_DOMAIN|$TAURI_REMOTE_DOMAIN|g" "$CAPABILITIES_FILE"
+    rm -f "$CAPABILITIES_FILE.tmp"
 fi
 
 # 빌드 완료 후 원본 복원하는 함수
@@ -87,6 +107,10 @@ restore_config() {
     if [ -f "$TAURI_CONF_BACKUP" ]; then
         echo "[INFO] Restoring original tauri.conf.json"
         mv "$TAURI_CONF_BACKUP" "$TAURI_CONF"
+    fi
+    if [ -f "$CAPABILITIES_BACKUP" ]; then
+        echo "[INFO] Restoring original capabilities/default.json"
+        mv "$CAPABILITIES_BACKUP" "$CAPABILITIES_FILE"
     fi
 }
 

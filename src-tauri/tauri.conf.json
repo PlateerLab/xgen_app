@@ -5,7 +5,7 @@
   "identifier": "com.plateer.plateerag",
   "build": {
     "frontendDist": "",
-    "devUrl": "$TAURI_DEV_URL",
+    "devUrl": "https://xgen.x2bee.com",
     "beforeDevCommand": "",
     "beforeBuildCommand": ""
   },

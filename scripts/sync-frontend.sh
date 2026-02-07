@@ -116,33 +116,114 @@ if [ -f "$REVERSE_GUARD" ]; then
     fi
 fi
 
-# 6. API 클라이언트 파일 오버레이 (Tauri Connected 모드 인증 수정)
+# 6. API 클라이언트 Foundation 파일 오버레이 (필수 인프라)
 PATCHES_DIR="$PROJECT_ROOT/patches"
+echo "[PATCH] API Core Foundation 파일 복사"
 for PATCH_FILE in \
+    "api/core/platform.ts" \
+    "api/core/ApiClient.interface.ts" \
+    "api/core/types.ts" \
+    "api/core/WebApiClient.ts" \
     "api/core/TauriApiClient.ts" \
     "api/core/createApiClient.ts" \
     "api/helper/apiClient.js"; do
     SRC="$PATCHES_DIR/$PATCH_FILE"
     DST="$FRONTEND_DIR/src/app/_common/$PATCH_FILE"
     if [ -f "$SRC" ]; then
-        echo "[PATCH] $PATCH_FILE 패치 적용"
+        echo "  [✓] $PATCH_FILE"
+        mkdir -p "$(dirname "$DST")"
         cp "$SRC" "$DST"
+    else
+        echo "  [✗] $PATCH_FILE (파일 없음)"
     fi
 done
 
 # 7. MCP 브라우저 클라이언트 오버레이 (Tauri 앱용 로컬 Playwright 지원)
+echo "[PATCH] MCP Browser 파일 복사"
 for PATCH_FILE in \
+    "mcp/interfaces/IMCPClient.ts" \
     "mcp/clients/TauriMCPClient.ts" \
+    "mcp/clients/ApiRouteMCPClient.ts" \
     "mcp/BrowserManager.ts" \
     "mcp/index.ts"; do
     SRC="$PATCHES_DIR/$PATCH_FILE"
     DST="$FRONTEND_DIR/src/lib/$PATCH_FILE"
     if [ -f "$SRC" ]; then
-        echo "[PATCH] $PATCH_FILE 패치 적용"
+        echo "  [✓] $PATCH_FILE"
         mkdir -p "$(dirname "$DST")"
         cp "$SRC" "$DST"
+    else
+        echo "  [✗] $PATCH_FILE (파일 없음)"
     fi
 done
+
+# 8. Scenario Recorder Tauri MCP 패치 (로컬 Playwright 녹화/프리뷰)
+echo "[PATCH] Scenario Recorder Tauri MCP 파일 복사"
+for PATCH_FILE in \
+    "scenario-recorder/hooks/useTauriMCPRecording.ts" \
+    "scenario-recorder/components/TauriBrowserPreview.tsx"; do
+    SRC="$PATCHES_DIR/$PATCH_FILE"
+    DST="$FRONTEND_DIR/src/app/$PATCH_FILE"
+    if [ -f "$SRC" ]; then
+        echo "  [✓] $PATCH_FILE"
+        mkdir -p "$(dirname "$DST")"
+        cp "$SRC" "$DST"
+    else
+        echo "  [✗] $PATCH_FILE (파일 없음)"
+    fi
+done
+
+# 9. Scenario Recorder page.tsx 오버레이 (Tauri MCP 모드 추가)
+SR_PAGE_SRC="$PATCHES_DIR/scenario-recorder/page.tsx"
+SR_PAGE_DST="$FRONTEND_DIR/src/app/scenario-recorder/page.tsx"
+if [ -f "$SR_PAGE_SRC" ]; then
+    echo "  [✓] scenario-recorder/page.tsx (overlay)"
+    cp "$SR_PAGE_SRC" "$SR_PAGE_DST"
+else
+    echo "  [✗] scenario-recorder/page.tsx (파일 없음)"
+fi
+
+# 10. Agent 도구 생태계 패치 (exec, fs, browser tools + Agent Chat UI)
+echo "[PATCH] Agent Tool Ecosystem 파일 복사"
+for PATCH_FILE in \
+    "agent/tools/ToolRegistry.ts" \
+    "agent/tools/ToolExecutor.ts" \
+    "agent/tools/ExecTool.ts" \
+    "agent/tools/FsTool.ts" \
+    "agent/tools/BrowserTool.ts" \
+    "agent/tools/SecurityPolicy.ts" \
+    "agent/AgentService.ts" \
+    "agent/components/AgentChat.tsx" \
+    "agent/components/AgentChat.module.scss" \
+    "agent/components/MessageBubble.tsx" \
+    "agent/components/ToolCallCard.tsx" \
+    "agent/components/ToolStatusBar.tsx" \
+    "agent/page.tsx"; do
+    SRC="$PATCHES_DIR/$PATCH_FILE"
+    DST="$FRONTEND_DIR/src/app/$PATCH_FILE"
+    if [ -f "$SRC" ]; then
+        echo "  [✓] $PATCH_FILE"
+        mkdir -p "$(dirname "$DST")"
+        cp "$SRC" "$DST"
+    else
+        echo "  [✗] $PATCH_FILE (파일 없음)"
+    fi
+done
+
+# 11. Agent 의존성 설치 (Tauri 플러그인 JS 바인딩)
+echo "[PATCH] Agent 의존성 설치"
+cd "$FRONTEND_DIR"
+if [ -f "package.json" ]; then
+    # Tauri 플러그인 JS 바인딩이 없으면 설치
+    if ! grep -q "@tauri-apps/plugin-shell" package.json; then
+        echo "  [+] @tauri-apps/plugin-shell, @tauri-apps/plugin-fs, @tauri-apps/plugin-dialog"
+        npm install --save @tauri-apps/plugin-shell @tauri-apps/plugin-fs @tauri-apps/plugin-dialog 2>/dev/null || \
+        echo "  [WARN] npm install 실패 — 수동 설치 필요"
+    else
+        echo "  [OK] Tauri 플러그인 JS 바인딩 이미 설치됨"
+    fi
+fi
+cd "$PROJECT_ROOT"
 
 echo "[DONE] Post-sync 패치 완료"
 echo ""
