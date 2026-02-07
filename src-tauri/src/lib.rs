@@ -81,10 +81,10 @@ async fn auto_init_app_mode(app: &tauri::AppHandle) -> Result<(), String> {
 
             (last_mode, server_url)
         } else {
-            // Remote WebView 모드: 기본값을 Connected로 설정
-            // xgen.x2bee.com을 직접 로드하므로 쿠키 기반 인증 사용
-            log::info!("No settings file found, using default Connected mode (Remote WebView)");
-            ("connected".to_string(), Some(DEFAULT_SERVER_URL.to_string()))
+            // Remote WebView: 기본값 Standalone (별도 백엔드 URL 불필요)
+            // xgen.x2bee.com 자체가 Next.js 프록시 역할
+            log::info!("No settings file found, using default Standalone mode");
+            ("standalone".to_string(), None)
         }
     };
 
