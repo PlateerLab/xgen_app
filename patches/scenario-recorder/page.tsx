@@ -292,28 +292,33 @@ const ScenarioRecorderPage: React.FC = () => {
         };
     }, [recordingMode, isRecording, sessionId, isPaused, isWsConnected]);
 
+    // URL에 프로토콜이 없으면 https:// 자동 추가
+    const ensureProtocol = (url: string): string => {
+        const trimmed = (url || '').trim();
+        if (!trimmed) return trimmed;
+        if (/^https?:\/\//i.test(trimmed)) return trimmed;
+        return `https://${trimmed}`;
+    };
+
     const loadScenarios = async () => {
         console.log('[DEBUG][loadScenarios] Loading scenarios from backend...');
         try {
             const response = await listScenarios();
             console.log('[DEBUG][loadScenarios] Response:', JSON.stringify(response));
             if (response.success) {
-                console.log(`[DEBUG][loadScenarios] Loaded ${response.scenarios?.length || 0} scenarios`);
-                setScenarios(response.scenarios);
+                // base_url에 프로토콜이 없는 기존 시나리오 데이터 보정
+                const sanitized = (response.scenarios || []).map((s: any) => ({
+                    ...s,
+                    base_url: ensureProtocol(s.base_url),
+                }));
+                console.log(`[DEBUG][loadScenarios] Loaded ${sanitized.length} scenarios`);
+                setScenarios(sanitized);
             } else {
                 console.warn('[DEBUG][loadScenarios] Response not success:', response);
             }
         } catch (err) {
             console.error('[DEBUG][loadScenarios] FAILED:', err);
         }
-    };
-
-    // URL에 프로토콜이 없으면 https:// 자동 추가
-    const ensureProtocol = (url: string): string => {
-        const trimmed = url.trim();
-        if (!trimmed) return trimmed;
-        if (/^https?:\/\//i.test(trimmed)) return trimmed;
-        return `https://${trimmed}`;
     };
 
     const handleStartRecording = async () => {
