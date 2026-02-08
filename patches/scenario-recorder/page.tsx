@@ -215,6 +215,26 @@ const ScenarioRecorderPage: React.FC = () => {
             };
             console.log('[DEBUG][page.onAction] Created RecordedAction:', JSON.stringify(newAction));
             setActions((prev) => {
+                // 같은 selector의 연속 type 액션 → 마지막 값으로 업데이트 (중간값 제거)
+                if (newAction.type === 'type' && prev.length > 0) {
+                    const last = prev[prev.length - 1];
+                    if (last.type === 'type' && last.selector === newAction.selector) {
+                        console.log(`[DEBUG][page.onAction] Merging type action: "${last.value}" → "${newAction.value}" (selector: ${newAction.selector})`);
+                        const updated = [...prev];
+                        updated[updated.length - 1] = { ...last, value: newAction.value, timestamp: newAction.timestamp };
+                        return updated;
+                    }
+                }
+                // navigate 액션도 연속이면 마지막 URL로 교체
+                if (newAction.type === 'navigate' && prev.length > 0) {
+                    const last = prev[prev.length - 1];
+                    if (last.type === 'navigate') {
+                        console.log(`[DEBUG][page.onAction] Merging navigate: "${last.url}" → "${newAction.url}"`);
+                        const updated = [...prev];
+                        updated[updated.length - 1] = { ...last, url: newAction.url, value: newAction.value, timestamp: newAction.timestamp };
+                        return updated;
+                    }
+                }
                 console.log(`[DEBUG][page.onAction] Actions count: ${prev.length} → ${prev.length + 1}`);
                 return [...prev, newAction];
             });

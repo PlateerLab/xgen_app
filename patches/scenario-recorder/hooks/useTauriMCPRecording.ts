@@ -86,6 +86,34 @@ const CAPTURE_SCRIPT_BODY = `
                 if (!XGEN_RECORDER.paused) XGEN_RECORDER.captureInput(e);
             }, true);
 
+            // change 이벤트: SELECT, checkbox, radio 등 input 이벤트가 안 나는 요소
+            document.addEventListener('change', function(e) {
+                if (XGEN_RECORDER.paused) return;
+                var target = e.target;
+                if (!target) return;
+                var tag = target.tagName;
+                if (tag === 'SELECT') {
+                    XGEN_RECORDER.captureInput(e);
+                } else if (tag === 'INPUT' && (target.type === 'checkbox' || target.type === 'radio')) {
+                    XGEN_RECORDER.actions.push({
+                        type: 'action',
+                        action: {
+                            type: target.type === 'checkbox' ? 'check' : 'radio',
+                            selector: XGEN_RECORDER.generateSelector(target),
+                            selectorAlternatives: XGEN_RECORDER.generateSelectorAlternatives(target),
+                            value: String(target.checked),
+                            timestamp: Date.now(),
+                            metadata: {
+                                tag: 'input',
+                                inputType: target.type,
+                                name: target.name || null,
+                                label: target.labels && target.labels[0] ? target.labels[0].textContent.trim().substring(0, 50) : null
+                            }
+                        }
+                    });
+                }
+            }, true);
+
             document.addEventListener('keydown', function(e) {
                 if (XGEN_RECORDER.paused) return;
                 if (e.key === 'Enter') {
@@ -393,7 +421,7 @@ export function useTauriMCPRecording(
                     for (const event of merged) {
                         if (event.type === 'action' && event.action) {
                             const a = event.action;
-                            const mappedType = a.type === 'input' ? 'type' : a.type === 'keypress' ? 'press_key' : a.type;
+                            const mappedType = a.type === 'input' ? 'type' : a.type === 'keypress' ? 'press_key' : (a.type === 'check' || a.type === 'radio') ? 'click' : a.type;
                             console.log(`[DEBUG][collectActions] Processing action: raw_type=${a.type} → mapped_type=${mappedType}, selector=${a.selector || '(none)'}, value=${a.value || '(none)'}, metadata=`, a.metadata);
                             onAction?.({
                                 action_id: `action_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`,
@@ -498,6 +526,9 @@ export function useTauriMCPRecording(
         let active = true;
 
         const loop = async () => {
+            let consecutiveErrors = 0;
+            const MAX_CONSECUTIVE_ERRORS = 15; // 약 15초 이상 연속 에러 시 중지
+
             while (active) {
                 if (isPausedRef.current) {
                     await new Promise(r => setTimeout(r, 300));
@@ -508,13 +539,30 @@ export function useTauriMCPRecording(
                     // 단일 evaluate로 이벤트 + URL 동시 수집
                     const result = await collectActions();
 
-                    // MCP 에러 (브라우저 닫힘 등) → 폴링 자동 중지
+                    // MCP 에러 (브라우저 닫힘 또는 페이지 전환 중)
                     if ((result as any).error) {
-                        console.warn('[TauriMCPRecording] Browser closed, stopping polling');
-                        active = false;
-                        break;
+                        consecutiveErrors++;
+                        console.warn(`[TauriMCPRecording] MCP error (${consecutiveErrors}/${MAX_CONSECUTIVE_ERRORS})`);
+
+                        if (consecutiveErrors >= MAX_CONSECUTIVE_ERRORS) {
+                            console.warn('[TauriMCPRecording] Too many consecutive errors, browser likely closed');
+                            active = false;
+                            break;
+                        }
+
+                        // 페이지 전환 중일 수 있음 — 대기 후 재주입 시도
+                        await new Promise(r => setTimeout(r, 1000));
+                        console.log('[TauriMCPRecording] Retrying capture script injection after navigation...');
+                        try {
+                            await injectCaptureScript();
+                        } catch (_e) {
+                            // 주입 실패해도 다음 루프에서 재시도
+                        }
+                        continue;
                     }
 
+                    // 성공 시 에러 카운터 리셋
+                    consecutiveErrors = 0;
                     const { url } = result;
 
                     // URL 변경 감지 → 재주입
@@ -528,8 +576,14 @@ export function useTauriMCPRecording(
                         }
                     }
                 } catch (err) {
-                    console.warn('[TauriMCPRecording] Polling error:', err);
-                    await new Promise(r => setTimeout(r, 500));
+                    consecutiveErrors++;
+                    console.warn(`[TauriMCPRecording] Polling error (${consecutiveErrors}/${MAX_CONSECUTIVE_ERRORS}):`, err);
+                    if (consecutiveErrors >= MAX_CONSECUTIVE_ERRORS) {
+                        console.warn('[TauriMCPRecording] Too many consecutive errors, stopping');
+                        active = false;
+                        break;
+                    }
+                    await new Promise(r => setTimeout(r, 1000));
                 }
 
                 // 최소 간격 (연속 호출 과부하 방지)
