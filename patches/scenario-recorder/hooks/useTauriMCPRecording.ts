@@ -91,7 +91,6 @@ const CAPTURE_SCRIPT_BODY = `
                 if (e.key === 'Enter') {
                     var target = e.target;
                     if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA')) {
-                        XGEN_RECORDER.captureInput(e);
                         XGEN_RECORDER.actions.push({
                             type: 'action',
                             action: {
@@ -351,6 +350,19 @@ export function useTauriMCPRecording(
                                 prev.action.value = event.action.value;
                                 prev.action.timestamp = event.action.timestamp;
                                 continue;
+                            }
+                            // keypress(Enter) 직후 같은 selector의 input → 중복 제거
+                            // (브라우저가 Enter 시 추가 input 이벤트를 발생시킬 수 있음)
+                            if (prev?.type === 'action' && prev.action?.type === 'keypress'
+                                && prev.action.value === 'Enter'
+                                && prev.action.selector === event.action.selector) {
+                                // keypress 이전의 input을 찾아 값 업데이트
+                                const prevPrev = merged[merged.length - 2];
+                                if (prevPrev?.type === 'action' && prevPrev.action?.type === 'input'
+                                    && prevPrev.action.selector === event.action.selector) {
+                                    prevPrev.action.value = event.action.value;
+                                    continue;
+                                }
                             }
                         }
                         // 연속 navigate → 마지막 URL로 교체
