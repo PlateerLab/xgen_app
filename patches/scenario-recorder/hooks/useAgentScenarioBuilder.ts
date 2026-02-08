@@ -59,7 +59,7 @@ export interface UseAgentScenarioBuilderReturn {
 // ─── Constants ───
 
 const ACTION_REGEX = /<action>([\s\S]*?)<\/action>/g;
-const MAX_ROUNDS = 8;
+const MAX_ROUNDS = 15;
 
 /**
  * 배포된 워크플로우 ID
@@ -78,43 +78,94 @@ const SYSTEM_PROMPT = `당신은 브라우저 자동화 에이전트입니다. �
 
 **브라우저는 이미 사용자가 지정한 URL로 열려 있습니다.**
 - 절대로 구글이나 다른 검색 엔진으로 이동하지 마세요.
-- 절대로 사이트 이름으로 검색하지 마세요.
 - 현재 열려있는 페이지에서 바로 snapshot을 찍고 작업을 시작하세요.
 - 사용자가 명시적으로 다른 URL로 이동하라고 하지 않는 한, 현재 페이지에서 작업하세요.
 
+## 작업 방식: Snapshot → Ref 선택 → 실행
+
+1. 먼저 snapshot으로 페이지의 접근성 트리를 확인합니다.
+2. snapshot 결과에는 각 요소에 ref 번호가 부여됩니다 (예: [ref=e5], [ref=e12]).
+3. 원하는 요소의 ref 번호를 사용해서 click, type 등의 액션을 실행합니다.
+
 ## 도구 목록 — 반드시 <action> 태그로 호출
 
-<action>{"tool": "snapshot"}</action> — 페이지 구조 파악 (먼저 이것부터!)
+### 페이지 탐색
+<action>{"tool": "snapshot"}</action> — 페이지 접근성 트리 파악 (항상 먼저!)
+<action>{"tool": "screenshot"}</action> — 화면 캡처 (시각적 확인)
 <action>{"tool": "navigate", "url": "URL"}</action> — URL 이동
-<action>{"tool": "click", "selector": "CSS셀렉터"}</action> — 클릭
-<action>{"tool": "fill", "selector": "CSS셀렉터", "value": "값"}</action> — 입력 (한번에 채움)
-<action>{"tool": "type", "selector": "CSS셀렉터", "value": "값"}</action> — 타이핑 (한글자씩)
+
+### 요소 조작 (ref 번호 사용)
+<action>{"tool": "click", "ref": "e5"}</action> — 클릭
+<action>{"tool": "type", "ref": "e5", "text": "값"}</action> — 텍스트 입력
+<action>{"tool": "type", "ref": "e5", "text": "값", "submit": true}</action> — 입력 후 Enter
+<action>{"tool": "select", "ref": "e5", "values": ["옵션값"]}</action> — 드롭다운 선택
+<action>{"tool": "hover", "ref": "e5"}</action> — 마우스 올리기
 <action>{"tool": "press_key", "key": "Enter"}</action> — 키 입력
-<action>{"tool": "select", "selector": "CSS셀렉터", "value": "옵션값"}</action> — 드롭다운 선택
-<action>{"tool": "hover", "selector": "CSS셀렉터"}</action> — 마우스 올리기
-<action>{"tool": "screenshot"}</action> — 화면 캡처
+
+### 팝업/다이얼로그 처리
+<action>{"tool": "handle_dialog", "accept": true}</action> — alert/confirm 수락 (확인 클릭)
+<action>{"tool": "handle_dialog", "accept": false}</action> — confirm 거절 (취소 클릭)
+
+### 탭 관리
+<action>{"tool": "tab_list"}</action> — 열린 탭 목록 확인
+<action>{"tool": "tab_select", "index": 0}</action> — 탭 전환 (0부터 시작)
+
+### 기타
 <action>{"tool": "wait", "ms": 2000}</action> — 대기
 
 ## 필수 규칙
 
 1. 사용자가 작업을 요청하면 반드시 <action> 태그를 포함해서 응답하세요.
-2. 첫 작업은 항상 snapshot으로 현재 페이지 구조를 파악하세요. navigate가 아닙니다!
-3. snapshot 결과를 보고 정확한 CSS 셀렉터를 골라서 click/fill/type을 실행하세요.
-4. 셀렉터 우선순위: #id > [name=...] > [data-testid=...] > .class > CSS path
-5. 한 응답에 여러 <action>을 포함할 수 있습니다.
+2. 첫 작업은 항상 snapshot으로 현재 페이지 구조를 파악하세요.
+3. snapshot 결과에서 ref 번호를 확인하고, 그 번호를 click/type/select에 사용하세요.
+4. CSS 셀렉터를 직접 만들지 마세요. 반드시 snapshot의 ref 번호를 사용하세요.
+5. 한 응답에 여러 <action>을 포함할 수 있습니다 (순서대로 실행됩니다).
 6. 실행 후 결과를 간단히 한국어로 설명하세요.
-7. "하겠습니다", "해보겠습니다" 같은 말만 하지 말고, 실제로 <action>을 실행하세요.
+7. "하겠습니다" 같은 말만 하지 말고, 실제로 <action>을 실행하세요.
 8. navigate는 사용자가 명시적으로 다른 URL을 지정했을 때만 사용하세요.
 
-## 예시
+## 중요: 페이지 변화 감지 방법
+
+클릭 후 도구 결과에 **"Current page:"** 정보가 포함됩니다. 이것을 잘 읽어서 페이지 변화를 확인하세요.
+
+- **"Current page: {"title":"...", "url":"..."}"** → 페이지 타이틀이나 URL이 바뀌었으면 로그인/네비게이션이 성공한 것. 즉시 snapshot을 찍어서 새 페이지 구조를 확인하세요.
+- **"popup tab(s) auto-closed"** → 클릭 후 팝업 탭이 자동으로 닫혔습니다. 메인 탭으로 돌아왔으므로 snapshot을 찍어 확인하세요.
+- snapshot 결과에 **[Open tabs]** 정보가 포함됩니다. 탭이 여러 개면 원하는 탭으로 전환하세요.
+
+## 중요: 동적 UI 처리
+
+일부 웹사이트(특히 Nexacro, SAP 등)는 동적 UI를 사용합니다:
+- **비밀번호 필드가 숨겨진 경우**: "비밀번호" 텍스트를 클릭하면 새 textbox가 나타날 수 있습니다. 이 경우 snapshot을 다시 찍어서 새로 나타난 ref 번호를 확인하세요.
+- **메뉴 클릭 후 서브메뉴**: 메뉴를 클릭하면 하위 메뉴가 나타납니다. snapshot을 다시 찍어서 서브메뉴의 ref를 확인하세요.
+- **ref 번호가 바뀌는 경우**: 페이지 변경이나 동적 로딩 후에는 ref 번호가 새로 할당됩니다. 반드시 snapshot을 다시 찍고 새 ref를 사용하세요.
+
+## 중요: 반복 방지
+
+- 같은 액션을 2번 이상 실행해도 화면이 안 바뀌면, 다른 접근 방법을 시도하세요.
+- 로그인 후 같은 로그인 화면이 보인다면 → "Current page" 정보를 확인하세요. 타이틀이 바뀌었으면 실제로는 성공한 것일 수 있습니다.
+- 3번 이상 같은 작업을 반복하지 마세요. 대신 사용자에게 상황을 보고하세요.
+
+## 예시: 로그인
 
 사용자: "로그인해줘. ID: testuser, PW: pass123"
-→ <action>{"tool": "snapshot"}</action>
-(snapshot 결과를 보고)
-→ <action>{"tool": "fill", "selector": "#userId", "value": "testuser"}</action>
-<action>{"tool": "fill", "selector": "#password", "value": "pass123"}</action>
-<action>{"tool": "click", "selector": "#loginBtn"}</action>
-아이디와 비밀번호를 입력하고 로그인 버튼을 클릭했습니다.`;
+
+Step 1 - 페이지 파악:
+<action>{"tool": "snapshot"}</action>
+
+Step 2 - snapshot에서 ref 확인 후 입력/클릭:
+(예: textbox [ref=e22], generic "비밀번호" [ref=e27], generic "로그인" [ref=e31])
+<action>{"tool": "type", "ref": "e22", "text": "testuser"}</action>
+<action>{"tool": "click", "ref": "e27"}</action>
+
+Step 3 - 비밀번호 필드가 동적 생성된 경우, snapshot으로 새 ref 확인:
+<action>{"tool": "snapshot"}</action>
+(새로운 textbox [ref=e460] 발견)
+<action>{"tool": "type", "ref": "e460", "text": "pass123"}</action>
+<action>{"tool": "click", "ref": "e31"}</action>
+
+Step 4 - 로그인 후 확인 (Current page 정보로 성공 여부 판단):
+<action>{"tool": "snapshot"}</action>
+로그인 성공! 메인 화면이 표시됩니다.`;
 
 // ─── Hook ───
 
@@ -157,7 +208,7 @@ export function useAgentScenarioBuilder(options?: UseAgentScenarioBuilderOptions
         }
 
         // 마지막에 action 태그 사용 리마인더 추가
-        parts.push(`[리마인더] 반드시 <action>{"tool": "..."}</action> 형식으로 응답하세요. 텍스트만 응답하면 안 됩니다.`);
+        parts.push(`[리마인더] 반드시 <action>{"tool": "..."}</action> 형식으로 응답하세요. 텍스트만 응답하면 안 됩니다. snapshot의 ref 번호를 사용하세요. 클릭 결과의 "Current page" 정보를 확인하여 페이지 변화를 감지하세요. 페이지가 변경되었으면 snapshot을 다시 찍으세요.`);
 
         const input_data = parts.join('\n\n');
 
@@ -233,6 +284,29 @@ export function useAgentScenarioBuilder(options?: UseAgentScenarioBuilderOptions
 
     // ─── 브라우저 액션 실행 ───
 
+    /**
+     * snapshot 결과에서 ref와 element 설명을 추출하여 CSS 셀렉터를 유추
+     * Agent 모드에서 ref 기반으로 실행하되, RecordedAction에는 selector 정보를 기록
+     * snapshot 결과를 캐시해서 ref→element 매핑에 사용
+     */
+    const lastSnapshotRef = useRef<string>('');
+
+    /**
+     * snapshot 텍스트에서 ref에 대응하는 요소 설명 추출
+     * 예: 'textbox "아이디" [ref=e15]' → { element: 'textbox "아이디"', ref: 'e15' }
+     */
+    const getElementDescFromSnapshot = useCallback((ref: string): string => {
+        const snapshot = lastSnapshotRef.current;
+        if (!snapshot) return ref;
+        // ref=eXX 앞의 텍스트에서 요소 설명 추출
+        const refPattern = new RegExp(`([^\\n]*?)\\[ref=${ref}\\]`, 'i');
+        const match = snapshot.match(refPattern);
+        if (match) {
+            return match[1].trim() || ref;
+        }
+        return ref;
+    }, []);
+
     const executeBrowserAction = useCallback(async (action: BrowserAction): Promise<{
         success: boolean;
         output: string;
@@ -246,19 +320,58 @@ export function useAgentScenarioBuilder(options?: UseAgentScenarioBuilderOptions
             switch (action.tool) {
                 case 'snapshot': {
                     result = await browserManager.snapshot();
+                    if (result.success && typeof result.data === 'string') {
+                        lastSnapshotRef.current = result.data;
+                    }
+                    // 탭 목록 + 현재 페이지 정보를 snapshot 앞에 추가
+                    let snapshotHeader = '';
+                    try {
+                        const tabResult = await browserManager.callTool('browser_tabs', { action: 'list' });
+                        if (tabResult.success && typeof tabResult.data === 'string') {
+                            snapshotHeader += `[Open tabs]\n${tabResult.data}\n\n`;
+                        }
+                        const pageInfo = await browserManager.evaluate('({ title: document.title, url: location.href })');
+                        if (pageInfo.success && pageInfo.data) {
+                            const info = typeof pageInfo.data === 'string' ? pageInfo.data : JSON.stringify(pageInfo.data);
+                            snapshotHeader += `[Current page] ${info}\n\n`;
+                        }
+                    } catch { /* ignore */ }
+                    const snapshotData = typeof result.data === 'string' ? result.data : '';
                     return {
                         success: result.success,
                         output: result.success
-                            ? (typeof result.data === 'string' ? result.data.substring(0, 3000) : 'Snapshot captured')
+                            ? (snapshotHeader + snapshotData).substring(0, 12000)
                             : `Failed: ${result.error}`,
                     };
                 }
 
                 case 'navigate': {
                     result = await browserManager.navigate(action.args.url);
+                    let navNote = '';
                     if (result.success) {
                         setCurrentUrl(action.args.url);
                         await browserManager.waitForLoadState('load', 10000);
+                        lastSnapshotRef.current = ''; // 페이지 변경 → snapshot 무효화
+
+                        // navigate 후에도 팝업 탭 자동 정리
+                        try {
+                            const tabResult = await browserManager.callTool('browser_tabs', { action: 'list' });
+                            if (tabResult.success && typeof tabResult.data === 'string') {
+                                const tabLines = tabResult.data.split('\n').filter((l: string) => l.trim());
+                                if (tabLines.length > 1) {
+                                    for (let i = tabLines.length - 1; i >= 1; i--) {
+                                        await browserManager.callTool('browser_tabs', { action: 'close', index: i });
+                                    }
+                                    await browserManager.callTool('browser_tabs', { action: 'select', index: 0 });
+                                    navNote = ` (${tabLines.length - 1} extra tab(s) closed)`;
+                                }
+                            }
+                            const pageInfo = await browserManager.evaluate('({ title: document.title, url: location.href })');
+                            if (pageInfo.success && pageInfo.data) {
+                                const info = typeof pageInfo.data === 'string' ? pageInfo.data : JSON.stringify(pageInfo.data);
+                                navNote += ` | Current page: ${info}`;
+                            }
+                        } catch { /* ignore */ }
                     }
                     recordedAction = {
                         type: 'navigate',
@@ -268,58 +381,99 @@ export function useAgentScenarioBuilder(options?: UseAgentScenarioBuilderOptions
                     };
                     return {
                         success: result.success,
-                        output: result.success ? `Navigated to ${action.args.url}` : `Failed: ${result.error}`,
+                        output: result.success ? `Navigated to ${action.args.url}${navNote}` : `Failed: ${result.error}`,
                         recordedAction,
                     };
                 }
 
                 case 'click': {
-                    await browserManager.waitForSelector(action.args.selector, 5000);
-                    result = await browserManager.click(action.args.selector);
+                    const ref = action.args.ref;
+                    const elementDesc = getElementDescFromSnapshot(ref);
+                    result = await browserManager.clickByRef(ref, elementDesc);
                     // 클릭 후 네비게이션 발생 가능 → load 완료 대기
                     await browserManager.waitForLoadState('load', 5000);
+                    lastSnapshotRef.current = ''; // 페이지 변경 가능 → snapshot 무효화
+
+                    // 클릭 후 탭 변화 감지 + 팝업 탭 자동 정리
+                    let postClickNote = '';
+                    try {
+                        const tabResult = await browserManager.callTool('browser_tabs', { action: 'list' });
+                        if (tabResult.success && typeof tabResult.data === 'string') {
+                            const tabLines = tabResult.data.split('\n').filter((l: string) => l.trim());
+                            const tabCount = tabLines.length;
+
+                            if (tabCount > 1) {
+                                // 팝업 탭 자동 닫기 (1번 탭부터 역순으로)
+                                for (let i = tabCount - 1; i >= 1; i--) {
+                                    await browserManager.callTool('browser_tabs', { action: 'close', index: i });
+                                }
+                                // 0번 탭(메인)으로 복귀
+                                await browserManager.callTool('browser_tabs', { action: 'select', index: 0 });
+                                await browserManager.waitForLoadState('load', 3000);
+                                postClickNote = ` (${tabCount - 1} popup tab(s) auto-closed, returned to main tab)`;
+                            }
+
+                            // 현재 페이지 타이틀/URL 확인하여 LLM에 전달
+                            const pageInfo = await browserManager.evaluate('({ title: document.title, url: location.href })');
+                            if (pageInfo.success && pageInfo.data) {
+                                const info = typeof pageInfo.data === 'string' ? pageInfo.data : JSON.stringify(pageInfo.data);
+                                postClickNote += ` | Current page: ${info}`;
+                            }
+                        }
+                    } catch { /* ignore tab check errors */ }
+
                     recordedAction = {
                         type: 'click',
-                        selector: action.args.selector,
+                        selector: `[ref=${ref}]`,
+                        value: elementDesc,
                         timestamp,
                     };
                     return {
                         success: result.success,
-                        output: result.success ? `Clicked: ${action.args.selector}` : `Failed: ${result.error}`,
-                        recordedAction,
-                    };
-                }
-
-                case 'fill': {
-                    await browserManager.waitForSelector(action.args.selector, 5000);
-                    result = await browserManager.fill(action.args.selector, action.args.value);
-                    recordedAction = {
-                        type: 'type',
-                        selector: action.args.selector,
-                        value: action.args.value,
-                        value_type: 'literal',
-                        timestamp,
-                    };
-                    return {
-                        success: result.success,
-                        output: result.success ? `Filled "${action.args.selector}"` : `Failed: ${result.error}`,
+                        output: result.success ? `Clicked: ${elementDesc} [ref=${ref}]${postClickNote}` : `Failed: ${result.error}`,
                         recordedAction,
                     };
                 }
 
                 case 'type': {
-                    await browserManager.waitForSelector(action.args.selector, 5000);
-                    result = await browserManager.type(action.args.selector, action.args.value);
+                    const ref = action.args.ref;
+                    const text = action.args.text || action.args.value || '';
+                    const elementDesc = getElementDescFromSnapshot(ref);
+                    result = await browserManager.typeByRef(ref, text, {
+                        submit: action.args.submit,
+                        slowly: action.args.slowly,
+                        element: elementDesc,
+                    });
                     recordedAction = {
                         type: 'type',
-                        selector: action.args.selector,
-                        value: action.args.value,
+                        selector: `[ref=${ref}]`,
+                        value: text,
                         value_type: 'literal',
                         timestamp,
                     };
                     return {
                         success: result.success,
-                        output: result.success ? `Typed into "${action.args.selector}"` : `Failed: ${result.error}`,
+                        output: result.success ? `Typed "${text}" into ${elementDesc} [ref=${ref}]` : `Failed: ${result.error}`,
+                        recordedAction,
+                    };
+                }
+
+                case 'fill': {
+                    // fill도 type과 동일하게 ref 기반으로 처리
+                    const ref = action.args.ref;
+                    const text = action.args.text || action.args.value || '';
+                    const elementDesc = getElementDescFromSnapshot(ref);
+                    result = await browserManager.typeByRef(ref, text, { element: elementDesc });
+                    recordedAction = {
+                        type: 'type',
+                        selector: `[ref=${ref}]`,
+                        value: text,
+                        value_type: 'literal',
+                        timestamp,
+                    };
+                    return {
+                        success: result.success,
+                        output: result.success ? `Filled "${text}" into ${elementDesc} [ref=${ref}]` : `Failed: ${result.error}`,
                         recordedAction,
                     };
                 }
@@ -339,32 +493,37 @@ export function useAgentScenarioBuilder(options?: UseAgentScenarioBuilderOptions
                 }
 
                 case 'select': {
-                    await browserManager.waitForSelector(action.args.selector, 5000);
-                    result = await browserManager.selectOption(action.args.selector, action.args.value);
+                    const ref = action.args.ref;
+                    const values = Array.isArray(action.args.values)
+                        ? action.args.values
+                        : [action.args.value || action.args.values];
+                    const elementDesc = getElementDescFromSnapshot(ref);
+                    result = await browserManager.selectByRef(ref, values, elementDesc);
                     recordedAction = {
                         type: 'select',
-                        selector: action.args.selector,
-                        value: action.args.value,
+                        selector: `[ref=${ref}]`,
+                        value: values.join(', '),
                         timestamp,
                     };
                     return {
                         success: result.success,
-                        output: result.success ? `Selected "${action.args.value}"` : `Failed: ${result.error}`,
+                        output: result.success ? `Selected "${values.join(', ')}" in ${elementDesc} [ref=${ref}]` : `Failed: ${result.error}`,
                         recordedAction,
                     };
                 }
 
                 case 'hover': {
-                    await browserManager.waitForSelector(action.args.selector, 5000);
-                    result = await browserManager.hover(action.args.selector);
+                    const ref = action.args.ref;
+                    const elementDesc = getElementDescFromSnapshot(ref);
+                    result = await browserManager.hoverByRef(ref, elementDesc);
                     recordedAction = {
                         type: 'hover',
-                        selector: action.args.selector,
+                        selector: `[ref=${ref}]`,
                         timestamp,
                     };
                     return {
                         success: result.success,
-                        output: result.success ? `Hovered: ${action.args.selector}` : `Failed: ${result.error}`,
+                        output: result.success ? `Hovered: ${elementDesc} [ref=${ref}]` : `Failed: ${result.error}`,
                         recordedAction,
                     };
                 }
@@ -388,6 +547,40 @@ export function useAgentScenarioBuilder(options?: UseAgentScenarioBuilderOptions
                     return { success: true, output: `Waited ${ms}ms`, recordedAction };
                 }
 
+                case 'handle_dialog': {
+                    const accept = action.args.accept !== false; // 기본 accept
+                    result = await browserManager.callTool('browser_handle_dialog', {
+                        accept,
+                        ...(action.args.promptText ? { promptText: action.args.promptText } : {}),
+                    });
+                    return {
+                        success: result.success,
+                        output: result.success
+                            ? `Dialog ${accept ? 'accepted' : 'dismissed'}`
+                            : `Failed to handle dialog: ${result.error}`,
+                    };
+                }
+
+                case 'tab_list': {
+                    result = await browserManager.callTool('browser_tabs', { action: 'list' });
+                    return {
+                        success: result.success,
+                        output: result.success
+                            ? (typeof result.data === 'string' ? result.data : JSON.stringify(result.data))
+                            : `Failed: ${result.error}`,
+                    };
+                }
+
+                case 'tab_select': {
+                    const index = action.args.index ?? 0;
+                    result = await browserManager.callTool('browser_tabs', { action: 'select', index });
+                    lastSnapshotRef.current = ''; // 탭 전환 → snapshot 무효화
+                    return {
+                        success: result.success,
+                        output: result.success ? `Switched to tab ${index}` : `Failed: ${result.error}`,
+                    };
+                }
+
                 default:
                     return { success: false, output: `Unknown tool: ${action.tool}` };
             }
@@ -397,7 +590,7 @@ export function useAgentScenarioBuilder(options?: UseAgentScenarioBuilderOptions
                 output: `Error: ${error instanceof Error ? error.message : String(error)}`,
             };
         }
-    }, []);
+    }, [getElementDescFromSnapshot]);
 
     // ─── LLM 응답 파싱 ───
 
@@ -458,6 +651,9 @@ export function useAgentScenarioBuilder(options?: UseAgentScenarioBuilderOptions
         setMessages([...updatedConversation, loadingMsg]);
 
         try {
+            let lastToolSignature = '';  // 무한 루프 감지용
+            let sameSignatureCount = 0;
+
             for (let round = 0; round < MAX_ROUNDS; round++) {
                 // 1. LLM 호출
                 const llmResponse = await callLLM(conversationRef.current);
@@ -477,6 +673,27 @@ export function useAgentScenarioBuilder(options?: UseAgentScenarioBuilderOptions
                     setMessages([...conversationRef.current]);
                     break;
                 }
+
+                // 무한 루프 감지: 같은 도구 조합이 연속으로 반복되면 중단
+                const toolSignature = browserActions.map(a => `${a.tool}:${JSON.stringify(a.args)}`).join('|');
+                if (toolSignature === lastToolSignature) {
+                    sameSignatureCount++;
+                    if (sameSignatureCount >= 2) {
+                        // 3번째 동일 액션 → 중단하고 사용자에게 알림
+                        const stuckMsg: ChatMessage = {
+                            id: `msg_${Date.now()}_stuck`,
+                            role: 'assistant',
+                            content: '같은 작업이 반복되고 있어 중단했습니다. 현재 화면 상태를 확인해주시고, 다음 지시를 해주세요.',
+                            timestamp: new Date(),
+                        };
+                        conversationRef.current = [...conversationRef.current, stuckMsg];
+                        setMessages([...conversationRef.current]);
+                        break;
+                    }
+                } else {
+                    sameSignatureCount = 0;
+                }
+                lastToolSignature = toolSignature;
 
                 // 3. 브라우저 액션 실행
                 const toolOutputs: string[] = [];

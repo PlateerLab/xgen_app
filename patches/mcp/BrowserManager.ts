@@ -206,7 +206,53 @@ class BrowserManager {
         };
     }
 
-    // Helper methods for scenario execution
+    // ─── Ref 기반 메서드 (Agent 모드용 — Playwright MCP 네이티브) ───
+
+    /**
+     * Ref로 클릭 (접근성 트리 참조 번호 사용)
+     * Agent 모드에서 snapshot → ref 선택 → clickByRef 흐름으로 사용
+     */
+    async clickByRef(ref: string, element?: string): Promise<MCPToolResult> {
+        return this.callTool('browser_click', { ref, element: element || ref });
+    }
+
+    /**
+     * Ref로 텍스트 입력
+     * submit: true면 Enter도 같이 입력
+     * slowly: true면 한 글자씩 입력 (key handler 트리거용)
+     */
+    async typeByRef(ref: string, text: string, options?: { submit?: boolean; slowly?: boolean; element?: string }): Promise<MCPToolResult> {
+        return this.callTool('browser_type', {
+            ref,
+            text,
+            element: options?.element || ref,
+            ...(options?.submit ? { submit: true } : {}),
+            ...(options?.slowly ? { slowly: true } : {}),
+        });
+    }
+
+    /**
+     * Ref로 호버
+     */
+    async hoverByRef(ref: string, element?: string): Promise<MCPToolResult> {
+        return this.callTool('browser_hover', { ref, element: element || ref });
+    }
+
+    /**
+     * Ref로 드롭다운 선택
+     */
+    async selectByRef(ref: string, values: string[], element?: string): Promise<MCPToolResult> {
+        return this.callTool('browser_select_option', { ref, values, element: element || ref });
+    }
+
+    /**
+     * 폼 필드 일괄 입력 (여러 필드를 한번에)
+     */
+    async fillFormByRef(fields: { ref: string; name: string; type: string; value: string }[]): Promise<MCPToolResult> {
+        return this.callTool('browser_fill_form', { fields });
+    }
+
+    // ─── CSS 셀렉터 기반 메서드 (녹화/실행 모드용) ───
 
     /**
      * 셀렉터/값 문자열을 JS 싱글쿼트 리터럴용으로 이스케이프

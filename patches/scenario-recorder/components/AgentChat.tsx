@@ -42,7 +42,7 @@ const AgentChat: React.FC<AgentChatProps> = ({ onActionsChange, onUrlChange }) =
     } = useAgentScenarioBuilder({ workflowId });
 
     const [inputValue, setInputValue] = useState('');
-    const [startUrl, setStartUrl] = useState('https://');
+    const [startUrl, setStartUrl] = useState('');
     const messagesEndRef = useRef<HTMLDivElement>(null);
 
     // 워크플로우 목록 로드 (apiClient로 인증 처리)
@@ -108,7 +108,7 @@ const AgentChat: React.FC<AgentChatProps> = ({ onActionsChange, onUrlChange }) =
 
     const handleStartBrowser = async () => {
         const url = startUrl.trim();
-        if (!url || url === 'https://') return;
+        if (!url) return;
         if (!workflowId.trim()) {
             alert('워크플로우를 선택해주세요.');
             return;
@@ -202,7 +202,7 @@ const AgentChat: React.FC<AgentChatProps> = ({ onActionsChange, onUrlChange }) =
                         <button
                             className={styles.startBtn}
                             onClick={handleStartBrowser}
-                            disabled={!startUrl.trim() || startUrl.trim() === 'https://' || !workflowId}
+                            disabled={!startUrl.trim() || !workflowId}
                         >
                             <FiGlobe />
                             Start
