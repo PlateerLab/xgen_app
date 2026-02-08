@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useState, useRef, useEffect } from 'react';
-import { FiSend, FiGlobe, FiX, FiTrash2, FiRefreshCw, FiCpu, FiUser, FiCheck, FiSquare } from 'react-icons/fi';
+import { FiSend, FiGlobe, FiX, FiTrash2, FiRefreshCw, FiCpu, FiUser, FiCheck, FiSquare, FiPause } from 'react-icons/fi';
 import { useAgentScenarioBuilder, type ChatMessage } from '../hooks/useAgentScenarioBuilder';
 import { apiClient } from '@/app/_common/api/helper/apiClient';
 import { API_BASE_URL } from '@/app/config';
@@ -42,6 +42,7 @@ const AgentChat: React.FC<AgentChatProps> = ({ onActionsChange, onUrlChange }) =
         clearChat,
         resumeFromHuman,
         stopProcessing,
+        pauseProcessing,
     } = useAgentScenarioBuilder({ workflowId });
 
     const [inputValue, setInputValue] = useState('');
@@ -380,13 +381,22 @@ const AgentChat: React.FC<AgentChatProps> = ({ onActionsChange, onUrlChange }) =
                     rows={1}
                 />
                 {isProcessing && !isWaitingForHuman ? (
-                    <button
-                        className={styles.stopBtn}
-                        onClick={stopProcessing}
-                        title="처리 중지"
-                    >
-                        <FiSquare />
-                    </button>
+                    <>
+                        <button
+                            className={styles.pauseBtn}
+                            onClick={pauseProcessing}
+                            title="일시정지 (직접 조작)"
+                        >
+                            <FiPause />
+                        </button>
+                        <button
+                            className={styles.stopBtn}
+                            onClick={stopProcessing}
+                            title="완전 중지"
+                        >
+                            <FiSquare />
+                        </button>
+                    </>
                 ) : (
                     <button
                         className={isWaitingForHuman ? styles.resumeBtn : styles.sendBtn}

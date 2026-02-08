@@ -58,6 +58,7 @@ export interface UseAgentScenarioBuilderReturn {
     cleanupActions: () => void;
     resumeFromHuman: (additionalMessage?: string) => Promise<void>;
     stopProcessing: () => void;
+    pauseProcessing: () => void;
 }
 
 // ─── Constants ───
@@ -222,7 +223,7 @@ export function useAgentScenarioBuilder(options?: UseAgentScenarioBuilderOptions
 
     const conversationRef = useRef<ChatMessage[]>([]);
     const abortRef = useRef<AbortController | null>(null);
-    const stopRef = useRef(false);
+    const stopRef = useRef<'stop' | 'pause' | false>(false);
     const interactionIdRef = useRef<string>(
         `agent_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`
     );
@@ -1074,10 +1075,14 @@ export function useAgentScenarioBuilder(options?: UseAgentScenarioBuilderOptions
             let lastToolSignature = '';  // 무한 루프 감지용
             let sameSignatureCount = 0;
             let textOnlyRetries = 0;   // 보고서 모드 재시도 카운터
+            let totalRounds = 0;       // 전체 라운드 카운터 (pause 후에도 유지)
 
-            for (let round = 0; round < MAX_ROUNDS; round++) {
-                // 중지 요청 확인
-                if (stopRef.current) {
+            // 외부 루프: MAX_ROUNDS 도달 후 human 응답 시 다시 시작
+            outerLoop: while (true) {
+
+            for (let round = 0; round < MAX_ROUNDS; round++, totalRounds++) {
+                // 중지/일시정지 요청 확인
+                if (stopRef.current === 'stop') {
                     const stopMsg: ChatMessage = {
                         id: `msg_${Date.now()}_stopped`,
                         role: 'system',
@@ -1086,7 +1091,24 @@ export function useAgentScenarioBuilder(options?: UseAgentScenarioBuilderOptions
                     };
                     conversationRef.current = [...conversationRef.current, stopMsg];
                     setMessages([...conversationRef.current]);
-                    break;
+                    break outerLoop;
+                }
+                if (stopRef.current === 'pause') {
+                    stopRef.current = false;
+                    const pauseMsg: ChatMessage = {
+                        id: `msg_${Date.now()}_paused`,
+                        role: 'assistant',
+                        content: '일시정지되었습니다. 브라우저에서 직접 작업한 후 계속 버튼을 눌러주세요.',
+                        timestamp: new Date(),
+                    };
+                    conversationRef.current = [...conversationRef.current, pauseMsg];
+                    setMessages([...conversationRef.current]);
+
+                    const userResponse = await pauseForHuman();
+                    const resumeMsg = buildResumeContext(userResponse);
+                    conversationRef.current = [...conversationRef.current, resumeMsg];
+                    setMessages([...conversationRef.current]);
+                    continue;
                 }
 
                 // 1. LLM 호출
@@ -1149,7 +1171,7 @@ export function useAgentScenarioBuilder(options?: UseAgentScenarioBuilderOptions
                     };
                     conversationRef.current = [...conversationRef.current, assistantMsg];
                     setMessages([...conversationRef.current]);
-                    break;
+                    break outerLoop;
                 }
 
                 // 무한 루프 감지: 같은 도구 조합이 연속으로 반복되면 일시정지
@@ -1222,7 +1244,58 @@ export function useAgentScenarioBuilder(options?: UseAgentScenarioBuilderOptions
                 };
                 conversationRef.current = [...conversationRef.current, toolMsg];
                 setMessages([...conversationRef.current]);
+
+                // 각 라운드 끝에서도 pause 체크 (액션 실행 후 즉시 반응)
+                if (stopRef.current === 'pause') {
+                    stopRef.current = false;
+                    const pauseMsg: ChatMessage = {
+                        id: `msg_${Date.now()}_paused`,
+                        role: 'assistant',
+                        content: '일시정지되었습니다. 브라우저에서 직접 작업한 후 계속 버튼을 눌러주세요.',
+                        timestamp: new Date(),
+                    };
+                    conversationRef.current = [...conversationRef.current, pauseMsg];
+                    setMessages([...conversationRef.current]);
+
+                    const userResponse = await pauseForHuman();
+                    const resumeMsg = buildResumeContext(userResponse);
+                    conversationRef.current = [...conversationRef.current, resumeMsg];
+                    setMessages([...conversationRef.current]);
+                    // continue → 다음 라운드에서 LLM 재호출
+                }
+                if (stopRef.current === 'stop') {
+                    const stopMsg2: ChatMessage = {
+                        id: `msg_${Date.now()}_stopped`,
+                        role: 'system',
+                        content: '처리가 중지되었습니다.',
+                        timestamp: new Date(),
+                    };
+                    conversationRef.current = [...conversationRef.current, stopMsg2];
+                    setMessages([...conversationRef.current]);
+                    break outerLoop;
+                }
+            } // end for
+
+            // MAX_ROUNDS 도달 시 완전 종료 대신 human-in-the-loop 진입
+            if (stopRef.current) {
+                break outerLoop;
             }
+            const maxRoundMsg: ChatMessage = {
+                id: `msg_${Date.now()}_maxround`,
+                role: 'assistant',
+                content: `${MAX_ROUNDS}라운드가 완료되었습니다. 추가 작업이 필요하면 계속 버튼을 누르거나 메시지를 입력해주세요.`,
+                timestamp: new Date(),
+            };
+            conversationRef.current = [...conversationRef.current, maxRoundMsg];
+            setMessages([...conversationRef.current]);
+
+            const userResponse = await pauseForHuman();
+            const resumeMsg = buildResumeContext(userResponse);
+            conversationRef.current = [...conversationRef.current, resumeMsg];
+            setMessages([...conversationRef.current]);
+            // continue outerLoop → for 루프 재시작 (MAX_ROUNDS 리셋)
+
+            } // end while (outerLoop)
         } catch (error) {
             const errorMsg: ChatMessage = {
                 id: `msg_${Date.now()}_err`,
@@ -1319,8 +1392,12 @@ export function useAgentScenarioBuilder(options?: UseAgentScenarioBuilderOptions
     // ─── 중지 ───
 
     const stopProcessing = useCallback(() => {
-        stopRef.current = true;
+        stopRef.current = 'stop';
         abortRef.current?.abort();
+    }, []);
+
+    const pauseProcessing = useCallback(() => {
+        stopRef.current = 'pause';
     }, []);
 
     // ─── 초기화 ───
@@ -1347,5 +1424,6 @@ export function useAgentScenarioBuilder(options?: UseAgentScenarioBuilderOptions
         cleanupActions,
         resumeFromHuman,
         stopProcessing,
+        pauseProcessing,
     };
 }
