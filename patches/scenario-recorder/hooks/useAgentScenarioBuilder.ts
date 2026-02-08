@@ -305,7 +305,15 @@ export function useAgentScenarioBuilder(options?: UseAgentScenarioBuilderOptions
 
     const resumeFromHuman = useCallback(async (additionalMessage?: string) => {
         stopCapturePolling();
-        await collectHumanActions(); // 마지막 수집
+        try {
+            // 타임아웃 3초: 브라우저 연결 불안정 시 hanging 방지
+            await Promise.race([
+                collectHumanActions(),
+                new Promise(r => setTimeout(r, 3000)),
+            ]);
+        } catch (e) {
+            console.warn('[AgentBuilder] collectHumanActions failed on resume:', e);
+        }
 
         // 캡처된 액션을 시나리오에 기록
         const captured = [...humanActionsRef.current];
