@@ -565,6 +565,123 @@ export function useAgentScenarioBuilder(options?: UseAgentScenarioBuilderOptions
         return ref;
     }, []);
 
+    /**
+     * Playwright ref로 실제 DOM 요소의 CSS 셀렉터 + 대안 셀렉터를 추출
+     * browser_evaluate에 ref를 전달하면 해당 요소에 대해 JS 실행 가능
+     */
+    const getCssSelectorByRef = useCallback(async (ref: string, elementDesc: string): Promise<{
+        selector: string;
+        selector_alternatives: { selector: string; type: string; confidence: number }[];
+        element_tag?: string;
+        element_text?: string;
+    }> => {
+        try {
+            const result = await browserManager.callTool('browser_evaluate', {
+                ref,
+                element: elementDesc,
+                function: `(el) => {
+                    var alts = [];
+                    var primary = '';
+                    var tag = el.tagName ? el.tagName.toLowerCase() : '';
+                    var text = (el.textContent || '').trim().substring(0, 60);
+
+                    // 1. data-testid (최우선)
+                    if (el.dataset && el.dataset.testid) {
+                        var s = '[data-testid="' + el.dataset.testid + '"]';
+                        alts.push({ selector: s, type: 'testid', confidence: 1.0 });
+                        if (!primary) primary = s;
+                    }
+
+                    // 2. id
+                    if (el.id) {
+                        var s = '#' + CSS.escape(el.id);
+                        alts.push({ selector: s, type: 'id', confidence: 0.95 });
+                        if (!primary) primary = s;
+                    }
+
+                    // 3. aria-label
+                    var ariaLabel = el.getAttribute('aria-label');
+                    if (ariaLabel) {
+                        var s = tag + '[aria-label="' + ariaLabel.replace(/"/g, '\\\\"') + '"]';
+                        alts.push({ selector: s, type: 'aria', confidence: 0.9 });
+                        if (!primary) primary = s;
+                    }
+
+                    // 4. name attribute
+                    if (el.name) {
+                        var s = tag + '[name="' + el.name.replace(/"/g, '\\\\"') + '"]';
+                        alts.push({ selector: s, type: 'name', confidence: 0.9 });
+                        if (!primary) primary = s;
+                    }
+
+                    // 5. placeholder
+                    var ph = el.getAttribute('placeholder');
+                    if (ph) {
+                        var s = tag + '[placeholder="' + ph.replace(/"/g, '\\\\"') + '"]';
+                        alts.push({ selector: s, type: 'css', confidence: 0.8 });
+                        if (!primary) primary = s;
+                    }
+
+                    // 6. type attribute (input만)
+                    if (tag === 'input' && el.type) {
+                        var s = 'input[type="' + el.type + '"]';
+                        // type만으로는 유니크하지 않으므로 낮은 confidence
+                        alts.push({ selector: s, type: 'css', confidence: 0.3 });
+                    }
+
+                    // 7. CSS path (fallback)
+                    var path = '';
+                    var cur = el;
+                    for (var i = 0; i < 5 && cur && cur !== document.body && cur !== document.documentElement; i++) {
+                        var part = cur.tagName ? cur.tagName.toLowerCase() : '';
+                        if (cur.id) { path = '#' + CSS.escape(cur.id) + (path ? ' > ' + path : ''); break; }
+                        if (cur.parentElement) {
+                            var siblings = cur.parentElement.children;
+                            var idx = 0;
+                            for (var j = 0; j < siblings.length; j++) {
+                                if (siblings[j].tagName === cur.tagName) idx++;
+                                if (siblings[j] === cur) break;
+                            }
+                            if (idx > 1 || (cur.parentElement.querySelectorAll(':scope > ' + part).length > 1)) {
+                                part += ':nth-of-type(' + idx + ')';
+                            }
+                        }
+                        path = path ? part + ' > ' + path : part;
+                        cur = cur.parentElement;
+                    }
+                    if (path) {
+                        alts.push({ selector: path, type: 'css', confidence: 0.5 });
+                        if (!primary) primary = path;
+                    }
+
+                    return JSON.stringify({ primary: primary, alts: alts, tag: tag, text: text });
+                }`,
+            });
+
+            if (result.success && result.data) {
+                const raw = typeof result.data === 'string' ? result.data : JSON.stringify(result.data);
+                // ### Result / ### Open tabs 등 메타데이터 제거
+                let cleaned = raw.replace(/^###\s*Result\s*\n?/, '');
+                const nextSection = cleaned.indexOf('\n###');
+                if (nextSection !== -1) cleaned = cleaned.substring(0, nextSection);
+                cleaned = cleaned.trim();
+                // JSON 문자열이 이중 인코딩된 경우 처리
+                try { cleaned = JSON.parse(cleaned); } catch {}
+                const parsed = typeof cleaned === 'string' ? JSON.parse(cleaned) : cleaned;
+                return {
+                    selector: parsed.primary || elementDesc,
+                    selector_alternatives: parsed.alts || [],
+                    element_tag: parsed.tag,
+                    element_text: parsed.text,
+                };
+            }
+        } catch (e) {
+            console.warn('[AgentBuilder] getCssSelectorByRef failed:', e);
+        }
+        // fallback: elementDesc 그대로 사용
+        return { selector: elementDesc, selector_alternatives: [] };
+    }, []);
+
     const executeBrowserAction = useCallback(async (action: BrowserAction): Promise<{
         success: boolean;
         output: string;
@@ -701,6 +818,8 @@ export function useAgentScenarioBuilder(options?: UseAgentScenarioBuilderOptions
                 case 'click': {
                     const ref = action.args.ref;
                     const elementDesc = getElementDescFromSnapshot(ref);
+                    // 클릭 전에 CSS 셀렉터 추출 (클릭 후 페이지 이동 시 ref 소실 가능)
+                    const clickSel = await getCssSelectorByRef(ref, elementDesc);
                     result = await browserManager.clickByRef(ref, elementDesc);
 
                     if (!result.success) {
@@ -715,14 +834,15 @@ export function useAgentScenarioBuilder(options?: UseAgentScenarioBuilderOptions
                         };
                     }
 
-                    // 클릭 성공 — 추가 MCP 호출 없이 즉시 반환 (Claude Code 동일)
-                    // 탭/alert 감지는 LLM이 다음 snapshot에서 확인
                     lastSnapshotRef.current = '';
 
                     recordedAction = {
                         type: 'click',
-                        selector: elementDesc,
+                        selector: clickSel.selector,
+                        selector_alternatives: clickSel.selector_alternatives as any,
                         value: elementDesc,
+                        element_tag: clickSel.element_tag,
+                        element_text: clickSel.element_text,
                         timestamp,
                     };
                     return {
@@ -741,12 +861,16 @@ export function useAgentScenarioBuilder(options?: UseAgentScenarioBuilderOptions
                         slowly: action.args.slowly,
                         element: elementDesc,
                     });
-                    // Alert 감지는 LLM이 다음 snapshot에서 확인 (추가 MCP 호출 없음)
+                    // CSS 셀렉터 추출
+                    const typeSel = await getCssSelectorByRef(ref, elementDesc);
                     recordedAction = {
                         type: 'type',
-                        selector: elementDesc,
+                        selector: typeSel.selector,
+                        selector_alternatives: typeSel.selector_alternatives as any,
                         value: text,
                         value_type: 'literal',
+                        element_tag: typeSel.element_tag,
+                        element_text: typeSel.element_text,
                         timestamp,
                     };
                     return {
@@ -762,11 +886,15 @@ export function useAgentScenarioBuilder(options?: UseAgentScenarioBuilderOptions
                     const text = action.args.text || action.args.value || '';
                     const elementDesc = getElementDescFromSnapshot(ref);
                     result = await browserManager.typeByRef(ref, text, { element: elementDesc });
+                    const fillSel = await getCssSelectorByRef(ref, elementDesc);
                     recordedAction = {
                         type: 'type',
-                        selector: elementDesc,
+                        selector: fillSel.selector,
+                        selector_alternatives: fillSel.selector_alternatives as any,
                         value: text,
                         value_type: 'literal',
+                        element_tag: fillSel.element_tag,
+                        element_text: fillSel.element_text,
                         timestamp,
                     };
                     return {
@@ -796,11 +924,15 @@ export function useAgentScenarioBuilder(options?: UseAgentScenarioBuilderOptions
                         ? action.args.values
                         : [action.args.value || action.args.values];
                     const elementDesc = getElementDescFromSnapshot(ref);
+                    const selectSel = await getCssSelectorByRef(ref, elementDesc);
                     result = await browserManager.selectByRef(ref, values, elementDesc);
                     recordedAction = {
                         type: 'select',
-                        selector: elementDesc,
+                        selector: selectSel.selector,
+                        selector_alternatives: selectSel.selector_alternatives as any,
                         value: values.join(', '),
+                        element_tag: selectSel.element_tag,
+                        element_text: selectSel.element_text,
                         timestamp,
                     };
                     return {
@@ -813,11 +945,15 @@ export function useAgentScenarioBuilder(options?: UseAgentScenarioBuilderOptions
                 case 'hover': {
                     const ref = action.args.ref;
                     const elementDesc = getElementDescFromSnapshot(ref);
+                    const hoverSel = await getCssSelectorByRef(ref, elementDesc);
                     result = await browserManager.hoverByRef(ref, elementDesc);
                     recordedAction = {
                         type: 'hover',
-                        selector: elementDesc,
+                        selector: hoverSel.selector,
+                        selector_alternatives: hoverSel.selector_alternatives as any,
                         value: elementDesc,
+                        element_tag: hoverSel.element_tag,
+                        element_text: hoverSel.element_text,
                         timestamp,
                     };
                     return {
@@ -941,9 +1077,17 @@ export function useAgentScenarioBuilder(options?: UseAgentScenarioBuilderOptions
                     result = await browserManager.callTool('browser_file_upload', { paths });
 
                     const fileNames = paths.map(p => p.split('/').pop()).join(', ');
+                    let fileUploadSelector = 'input[type="file"]';
+                    let fileUploadAlts: any[] = [];
+                    if (ref) {
+                        const fuSel = await getCssSelectorByRef(ref, getElementDescFromSnapshot(ref));
+                        fileUploadSelector = fuSel.selector;
+                        fileUploadAlts = fuSel.selector_alternatives;
+                    }
                     recordedAction = {
                         type: 'file_upload' as any,
-                        selector: ref ? getElementDescFromSnapshot(ref) : 'file input',
+                        selector: fileUploadSelector,
+                        selector_alternatives: fileUploadAlts,
                         value: fileNames,
                         timestamp,
                     };
@@ -963,7 +1107,7 @@ export function useAgentScenarioBuilder(options?: UseAgentScenarioBuilderOptions
                 output: `Error: ${error instanceof Error ? error.message : String(error)}`,
             };
         }
-    }, [getElementDescFromSnapshot]);
+    }, [getElementDescFromSnapshot, getCssSelectorByRef]);
 
     // ─── LLM 응답 파싱 ───
 
