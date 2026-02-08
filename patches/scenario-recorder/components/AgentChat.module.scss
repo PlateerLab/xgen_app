@@ -86,6 +86,17 @@
     }
 }
 
+.excelLoopBtn {
+    color: $primary-blue;
+    border-color: rgba($primary-blue, 0.3);
+
+    &:hover:not(:disabled) {
+        background: rgba($primary-blue, 0.05);
+        color: $blue-700;
+        border-color: $primary-blue;
+    }
+}
+
 // ─── Start Section (Before browser open) ───
 .startSection {
     display: flex;

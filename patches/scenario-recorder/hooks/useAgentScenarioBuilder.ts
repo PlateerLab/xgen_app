@@ -17,6 +17,7 @@ import { useState, useCallback, useRef } from 'react';
 import { browserManager } from '@/lib/mcp';
 import { apiClient } from '@/app/_common/api/helper/apiClient';
 import { API_BASE_URL } from '@/app/config';
+import { listTableDataFiles } from '@/app/_common/api/workflow/tableDataFilesAPI';
 import type { RecordedAction } from '../types';
 
 // ─── Types ───
@@ -58,6 +59,8 @@ export interface UseAgentScenarioBuilderReturn {
     clearChat: () => void;
     cleanupActions: () => void;
     validateActions: () => Promise<void>;
+    convertToExcelLoop: (excelColumns?: string[]) => Promise<void>;
+    isConvertingLoop: boolean;
     resumeFromHuman: (additionalMessage?: string) => Promise<void>;
     stopProcessing: () => void;
     pauseProcessing: () => void;
@@ -223,6 +226,7 @@ export function useAgentScenarioBuilder(options?: UseAgentScenarioBuilderOptions
     const [actions, setActions] = useState<Partial<RecordedAction>[]>([]);
     const [isProcessing, setIsProcessing] = useState(false);
     const [isValidating, setIsValidating] = useState(false);
+    const [isConvertingLoop, setIsConvertingLoop] = useState(false);
     const [isBrowserOpen, setIsBrowserOpen] = useState(false);
     const [currentUrl, setCurrentUrl] = useState<string | null>(null);
 
@@ -1575,7 +1579,7 @@ export function useAgentScenarioBuilder(options?: UseAgentScenarioBuilderOptions
         interactionIdRef.current = `agent_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`;
     }, []);
 
-    // ─── 시나리오 검증 (LLM에게 액션 목록 전달하여 검토/수정) ───
+    // ─── 시나리오 검증 (LLM에게 액션 + 대화 맥락 전달하여 검토/수정) ───
 
     const validateActions = useCallback(async () => {
         if (isValidating || actions.length === 0) return;
@@ -1593,32 +1597,72 @@ export function useAgentScenarioBuilder(options?: UseAgentScenarioBuilderOptions
                 return parts.join(' ');
             }).join('\n');
 
-            const validatePrompt = `아래는 브라우저 자동화 시나리오의 액션 목록입니다. 검증하고 문제가 있으면 수정된 JSON을 반환하세요.
+            // 사용자의 원래 요청 추출 (첫 번째 user 메시지들)
+            const userRequests = conversationRef.current
+                .filter(m => m.role === 'user')
+                .map(m => m.content)
+                .slice(0, 5) // 최대 5개 요청
+                .join('\n---\n');
+
+            // 대화 맥락 요약 (실패/재시도 패턴 감지를 위해)
+            const chatContext = conversationRef.current
+                .filter(m => m.role === 'assistant' || m.role === 'tool')
+                .map(m => {
+                    if (m.role === 'tool') {
+                        // 실패 메시지 추출
+                        const lines = m.content.split('\n');
+                        const failures = lines.filter(l => l.includes('Failed') || l.includes('Error') || l.includes('실패'));
+                        if (failures.length > 0) return `[실패] ${failures.join('; ')}`;
+                        return null;
+                    }
+                    // 어시스턴트의 시도/재시도 메시지
+                    if (m.content.length > 200) return m.content.substring(0, 200) + '...';
+                    return m.content;
+                })
+                .filter(Boolean)
+                .slice(-30) // 최근 30개만
+                .join('\n');
+
+            const validatePrompt = `아래는 AI 에이전트가 브라우저를 조작하며 기록한 시나리오 액션 목록입니다.
+이 시나리오는 재실행(replay)을 위해 저장됩니다. 실패했거나 불필요한 액션을 정리하여 **완전한 시나리오**를 만들어주세요.
+
+## 사용자가 요청한 작업
+${userRequests || '(요청 내용 없음)'}
 
 ## 현재 액션 목록
 ${actionsSummary}
 
-## 검증 항목
-1. **중복 액션**: 같은 요소에 대한 연속 클릭, 불필요한 반복
-2. **잘못된 순서**: 로그인 전에 내부 페이지 접근 등
-3. **누락된 대기**: 페이지 전환 후 대기가 필요한 경우
-4. **불필요한 액션**: 시나리오 목적에 불필요한 탐색/클릭
-5. **셀렉터 문제**: 셀렉터가 비어있거나 유효하지 않은 경우
+## 에이전트 실행 맥락 (실패/재시도 기록)
+${chatContext || '(맥락 없음)'}
+
+## 검증 및 정리 항목 (중요도 순)
+1. **사용자 요청 부합 여부**: 위 사용자 요청의 모든 단계가 액션에 포함되어 있는지 확인. 누락된 단계가 있으면 summary에 경고
+2. **실패 후 재시도 패턴**: 같은 작업을 여러 번 시도한 경우, 성공한 마지막 시도만 남기고 실패한 시도들은 모두 제거
+3. **탐색/시행착오 액션**: 에이전트가 올바른 요소를 찾기 위해 시도한 탐색 클릭, 잘못된 메뉴 클릭 등 제거
+4. **중복 액션**: 같은 요소에 대한 연속 클릭, 같은 값 입력 반복
+5. **불필요한 액션**: 최종 목적에 기여하지 않는 액션 (Escape 키, 빈 입력, 불필요한 페이지 이동 등)
+6. **셀렉터 문제**: selector가 비어있거나 접근성 트리 설명(예: "- textbox", "- generic")으로 되어있는 경우 → 제거 또는 경고
+7. **누락된 대기**: 페이지 전환, AJAX 요청 후 대기가 필요한 경우
+
+## 목표
+입력된 액션들에서 **성공적으로 완료된 최소한의 액션 시퀀스**만 남겨서, 사용자가 요청한 작업을 처음부터 재실행하면 동일한 결과를 얻을 수 있는 깨끗한 시나리오를 만드세요.
 
 ## 응답 형식
 반드시 아래 JSON 형식으로만 응답하세요. 설명 텍스트 없이 JSON만:
 \`\`\`json
 {
   "changes": [
-    {"action": "remove", "index": 5, "reason": "중복 클릭"},
-    {"action": "remove", "index": 2, "reason": "불필요한 액션"},
+    {"action": "remove", "index": 5, "reason": "실패한 클릭 시도 (이후 #7에서 성공)"},
+    {"action": "remove", "index": 6, "reason": "실패 후 재시도 과정의 탐색 클릭"},
+    {"action": "remove", "index": 12, "reason": "불필요한 Escape 키"},
     {"action": "modify", "index": 3, "field": "value", "newValue": "수정값", "reason": "오타 수정"},
     {"action": "add_wait", "after_index": 4, "ms": 2000, "reason": "페이지 로드 대기"}
   ],
-  "summary": "변경 사항 요약 (1-2문장)"
+  "missing_steps": ["저장 버튼 클릭이 누락됨"],
+  "summary": "변경 사항 요약 (1-2문장). 누락된 단계가 있으면 여기에 명시"
 }
 \`\`\`
-변경이 없으면: \`{"changes": [], "summary": "문제 없음"}\``;
+변경이 없으면: \`{"changes": [], "missing_steps": [], "summary": "문제 없음"}\``;
 
             // LLM 호출 (기존 callLLM과 동일한 워크플로우 사용)
             const validateConversation: ChatMessage[] = [
@@ -1633,7 +1677,7 @@ ${actionsSummary}
 
             // JSON 추출
             const jsonMatch = response.match(/```json\s*([\s\S]*?)```/) || response.match(/\{[\s\S]*"changes"[\s\S]*\}/);
-            let parsed: { changes: any[]; summary: string };
+            let parsed: { changes: any[]; missing_steps?: string[]; summary: string };
             try {
                 const jsonStr = jsonMatch ? (jsonMatch[1] || jsonMatch[0]) : response;
                 parsed = JSON.parse(jsonStr.trim());
@@ -1711,10 +1755,14 @@ ${actionsSummary}
                 return `- ${c.action}: ${c.reason || ''}`;
             }).join('\n');
 
+            const missingWarning = parsed.missing_steps && parsed.missing_steps.length > 0
+                ? `\n\n⚠️ 누락된 단계:\n${parsed.missing_steps.map(s => `- ${s}`).join('\n')}`
+                : '';
+
             const resultMsg: ChatMessage = {
                 id: `msg_validate_done_${Date.now()}`,
                 role: 'assistant',
-                content: `검증 완료 (${parsed.changes.length}건 수정):\n${changeDesc}\n\n${parsed.summary || ''}`,
+                content: `검증 완료 (${parsed.changes.length}건 수정):\n${changeDesc}${missingWarning}\n\n${parsed.summary || ''}`,
                 timestamp: new Date(),
             };
             conversationRef.current = [...conversationRef.current, resultMsg];
@@ -1733,11 +1781,207 @@ ${actionsSummary}
         }
     }, [isValidating, actions, callLLM]);
 
+    // ─── 엑셀 루프 변환 (액션을 엑셀 컬럼 기반 반복으로 변환) ───
+
+    const convertToExcelLoop = useCallback(async (excelColumns?: string[]) => {
+        if (isConvertingLoop || actions.length === 0) return;
+        setIsConvertingLoop(true);
+
+        try {
+            // 1. 엑셀 컬럼 정보 확보
+            let columns: string[] = excelColumns || [];
+
+            if (columns.length === 0) {
+                // 워크플로우에 연결된 파일에서 컬럼 정보 조회 시도
+                try {
+                    const fileList = await listTableDataFiles(interactionIdRef.current);
+                    if (fileList.success && fileList.files.length > 0) {
+                        // 첫 번째 엑셀 파일의 컬럼 가져오기
+                        const excelFile = fileList.files.find(f =>
+                            f.filename.endsWith('.xlsx') || f.filename.endsWith('.xls') || f.filename.endsWith('.csv')
+                        );
+                        if (excelFile) {
+                            // 파일의 첫 행에서 컬럼명 읽기 — scenarioRecorderAPI 사용
+                            const colResponse = await apiClient(
+                                `${API_BASE_URL}/api/scenario-recorder/excel/${encodeURIComponent(excelFile.filename)}/columns`
+                            );
+                            if (colResponse.ok) {
+                                const colData = await colResponse.json();
+                                columns = colData.columns || [];
+                            }
+                        }
+                    }
+                } catch (e) {
+                    console.warn('[AgentBuilder] Failed to fetch excel columns from workflow files:', e);
+                }
+            }
+
+            // 컬럼을 못 가져왔으면 LLM에게 액션 값에서 추론하도록 요청
+            const columnsInfo = columns.length > 0
+                ? `\n\n## 엑셀 파일 컬럼 목록\n${columns.map(c => `- ${c}`).join('\n')}`
+                : '\n\n## 엑셀 컬럼 정보 없음\n엑셀 파일 컬럼 정보가 없습니다. 액션의 값과 컨텍스트를 분석하여 반복 대상 액션을 식별하고, 적절한 컬럼명을 제안하세요.';
+
+            // 2. 액션 목록 직렬화
+            const actionsSummary = actions.map((a, i) => {
+                const parts = [`${i + 1}. [${a.type}]`];
+                if (a.selector) parts.push(`selector="${a.selector}"`);
+                if (a.url) parts.push(`url="${a.url}"`);
+                if (a.value) parts.push(`value="${a.value}"`);
+                if (a.element_tag) parts.push(`tag=${a.element_tag}`);
+                if (a.element_text) parts.push(`text="${a.element_text}"`);
+                if (a.value_type) parts.push(`value_type=${a.value_type}`);
+                return parts.join(' ');
+            }).join('\n');
+
+            // 3. LLM에게 엑셀 루프 변환 요청
+            const convertPrompt = `아래는 브라우저 자동화 시나리오의 액션 목록입니다.
+이 시나리오를 엑셀 데이터 기반 반복 시나리오로 변환하세요.
+
+## 현재 액션 목록
+${actionsSummary}
+${columnsInfo}
+
+## 변환 규칙
+1. **반복 대상 식별**: 엑셀 행마다 반복 실행해야 하는 액션을 찾으세요.
+   - 상품코드 입력, 수량 입력, 금액 입력 등 데이터 입력 액션
+   - 검색/조회 클릭, Enter 키 등 데이터 입력과 연관된 액션
+2. **비반복 액션**: 로그인, 메뉴 이동, 초기 설정 등 한 번만 실행하는 액션은 제외
+3. **value_key 매핑**: 각 반복 액션의 값이 어떤 엑셀 컬럼에 대응하는지 지정
+   - 컬럼명이 있으면 매칭, 없으면 적절한 컬럼명 제안
+4. **loop_start_index**: 반복이 시작되는 액션의 인덱스 (1-based)
+
+## 응답 형식
+반드시 아래 JSON 형식으로만 응답하세요:
+\`\`\`json
+{
+  "loop_actions": [
+    {"index": 15, "value_key": "상품코드", "reason": "상품코드 입력 필드"},
+    {"index": 17, "value_key": "수량", "reason": "배송예정량 입력"},
+    {"index": 18, "value_key": "", "reason": "Enter 키 (반복에 포함되지만 엑셀 값 불필요)"}
+  ],
+  "loop_start_index": 14,
+  "loop_end_index": 20,
+  "suggested_columns": ["상품코드", "수량"],
+  "summary": "상품코드 입력 → 수량 입력 → Enter 반복 구간 설정"
+}
+\`\`\`
+반복 대상이 없으면: \`{"loop_actions": [], "summary": "반복 대상 액션 없음"}\``;
+
+            const convertConversation: ChatMessage[] = [
+                {
+                    id: `msg_convert_${Date.now()}`,
+                    role: 'user',
+                    content: convertPrompt,
+                    timestamp: new Date(),
+                },
+            ];
+            const response = await callLLM(convertConversation);
+
+            // 4. JSON 추출 및 파싱
+            const jsonMatch = response.match(/```json\s*([\s\S]*?)```/) || response.match(/\{[\s\S]*"loop_actions"[\s\S]*\}/);
+            let parsed: {
+                loop_actions: { index: number; value_key: string; reason: string }[];
+                loop_start_index?: number;
+                loop_end_index?: number;
+                suggested_columns?: string[];
+                summary: string;
+            };
+            try {
+                const jsonStr = jsonMatch ? (jsonMatch[1] || jsonMatch[0]) : response;
+                parsed = JSON.parse(jsonStr.trim());
+            } catch {
+                const msg: ChatMessage = {
+                    id: `msg_convert_result_${Date.now()}`,
+                    role: 'assistant',
+                    content: `엑셀 루프 변환 결과:\n${response}`,
+                    timestamp: new Date(),
+                };
+                conversationRef.current = [...conversationRef.current, msg];
+                setMessages([...conversationRef.current]);
+                return;
+            }
+
+            if (!parsed.loop_actions || parsed.loop_actions.length === 0) {
+                const msg: ChatMessage = {
+                    id: `msg_convert_none_${Date.now()}`,
+                    role: 'assistant',
+                    content: `엑셀 루프 변환: ${parsed.summary || '반복 대상 액션을 찾지 못했습니다.'}`,
+                    timestamp: new Date(),
+                };
+                conversationRef.current = [...conversationRef.current, msg];
+                setMessages([...conversationRef.current]);
+                return;
+            }
+
+            // 5. 액션에 in_loop, value_type, value_key 적용
+            const loopStart = (parsed.loop_start_index || parsed.loop_actions[0].index) - 1; // 0-based
+            const loopEnd = (parsed.loop_end_index || parsed.loop_actions[parsed.loop_actions.length - 1].index) - 1;
+            const loopActionIndices = new Map(
+                parsed.loop_actions.map(la => [la.index - 1, la]) // 0-based
+            );
+
+            setActions(prev => {
+                const updated = prev.map((action, i) => {
+                    const loopInfo = loopActionIndices.get(i);
+
+                    if (loopInfo) {
+                        // 엑셀 컬럼 매핑 액션
+                        return {
+                            ...action,
+                            in_loop: true,
+                            value_type: loopInfo.value_key ? 'excel_column' as const : action.value_type,
+                            value_key: loopInfo.value_key || undefined,
+                        };
+                    } else if (i >= loopStart && i <= loopEnd) {
+                        // 루프 구간 내 비매핑 액션 (클릭, 대기 등) — 반복에 포함
+                        return { ...action, in_loop: true };
+                    }
+
+                    // 루프 구간 외 — in_loop: false 유지
+                    return action;
+                });
+
+                console.log(`[AgentBuilder] Excel loop: ${parsed.loop_actions.length} actions mapped, range [${loopStart + 1}-${loopEnd + 1}]`);
+                return updated;
+            });
+
+            // 6. 결과 채팅 표시
+            const actionDesc = parsed.loop_actions.map(la =>
+                `- #${la.index}: ${la.value_key ? `엑셀 컬럼 "${la.value_key}"` : '반복 포함'} — ${la.reason}`
+            ).join('\n');
+
+            const suggestedCols = parsed.suggested_columns?.length
+                ? `\n\n필요한 엑셀 컬럼: ${parsed.suggested_columns.join(', ')}`
+                : '';
+
+            const resultMsg: ChatMessage = {
+                id: `msg_convert_done_${Date.now()}`,
+                role: 'assistant',
+                content: `엑셀 루프 변환 완료 (${parsed.loop_actions.length}개 액션):\n${actionDesc}${suggestedCols}\n\n${parsed.summary || ''}`,
+                timestamp: new Date(),
+            };
+            conversationRef.current = [...conversationRef.current, resultMsg];
+            setMessages([...conversationRef.current]);
+        } catch (error) {
+            const errMsg: ChatMessage = {
+                id: `msg_convert_err_${Date.now()}`,
+                role: 'system',
+                content: `엑셀 루프 변환 오류: ${error instanceof Error ? error.message : String(error)}`,
+                timestamp: new Date(),
+            };
+            conversationRef.current = [...conversationRef.current, errMsg];
+            setMessages([...conversationRef.current]);
+        } finally {
+            setIsConvertingLoop(false);
+        }
+    }, [isConvertingLoop, actions, callLLM]);
+
     return {
         messages,
         actions,
         isProcessing,
         isValidating,
+        isConvertingLoop,
         isBrowserOpen,
         currentUrl,
         isWaitingForHuman,
@@ -1747,6 +1991,7 @@ ${actionsSummary}
         clearChat,
         cleanupActions,
         validateActions,
+        convertToExcelLoop,
         resumeFromHuman,
         stopProcessing,
         pauseProcessing,

@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useState, useRef, useEffect } from 'react';
-import { FiSend, FiGlobe, FiX, FiTrash2, FiRefreshCw, FiCpu, FiUser, FiCheck, FiSquare, FiPause, FiCheckCircle } from 'react-icons/fi';
+import { FiSend, FiGlobe, FiX, FiTrash2, FiRefreshCw, FiCpu, FiUser, FiCheck, FiSquare, FiPause, FiCheckCircle, FiRepeat } from 'react-icons/fi';
 import { useAgentScenarioBuilder, type ChatMessage } from '../hooks/useAgentScenarioBuilder';
 import { apiClient } from '@/app/_common/api/helper/apiClient';
 import { API_BASE_URL } from '@/app/config';
@@ -34,6 +34,7 @@ const AgentChat: React.FC<AgentChatProps> = ({ onActionsChange, onUrlChange }) =
         actions,
         isProcessing,
         isValidating,
+        isConvertingLoop,
         isBrowserOpen,
         currentUrl,
         isWaitingForHuman,
@@ -42,6 +43,7 @@ const AgentChat: React.FC<AgentChatProps> = ({ onActionsChange, onUrlChange }) =
         closeBrowser,
         clearChat,
         validateActions,
+        convertToExcelLoop,
         resumeFromHuman,
         stopProcessing,
         pauseProcessing,
@@ -309,14 +311,24 @@ const AgentChat: React.FC<AgentChatProps> = ({ onActionsChange, onUrlChange }) =
                         </span>
                     )}
                     {actions.length > 0 && (
-                        <button
-                            className={`${styles.smallBtn} ${styles.validateBtn}`}
-                            onClick={validateActions}
-                            disabled={isValidating || isProcessing}
-                            title={`시나리오 검증 (${actions.length}개 액션)`}
-                        >
-                            {isValidating ? <FiRefreshCw className={styles.spinning} /> : <FiCheckCircle />}
-                        </button>
+                        <>
+                            <button
+                                className={`${styles.smallBtn} ${styles.validateBtn}`}
+                                onClick={validateActions}
+                                disabled={isValidating || isConvertingLoop || isProcessing}
+                                title={`시나리오 검증 (${actions.length}개 액션)`}
+                            >
+                                {isValidating ? <FiRefreshCw className={styles.spinning} /> : <FiCheckCircle />}
+                            </button>
+                            <button
+                                className={`${styles.smallBtn} ${styles.excelLoopBtn}`}
+                                onClick={() => convertToExcelLoop()}
+                                disabled={isConvertingLoop || isValidating || isProcessing}
+                                title="엑셀 루프 변환"
+                            >
+                                {isConvertingLoop ? <FiRefreshCw className={styles.spinning} /> : <FiRepeat />}
+                            </button>
+                        </>
                     )}
                     <button
                         className={styles.smallBtn}
