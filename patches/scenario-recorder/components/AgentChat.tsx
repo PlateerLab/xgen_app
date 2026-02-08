@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useState, useRef, useEffect } from 'react';
-import { FiSend, FiGlobe, FiX, FiTrash2, FiRefreshCw, FiCpu } from 'react-icons/fi';
+import { FiSend, FiGlobe, FiX, FiTrash2, FiRefreshCw, FiCpu, FiUser, FiCheck, FiSquare } from 'react-icons/fi';
 import { useAgentScenarioBuilder, type ChatMessage } from '../hooks/useAgentScenarioBuilder';
 import { apiClient } from '@/app/_common/api/helper/apiClient';
 import { API_BASE_URL } from '@/app/config';
@@ -35,10 +35,13 @@ const AgentChat: React.FC<AgentChatProps> = ({ onActionsChange, onUrlChange }) =
         isProcessing,
         isBrowserOpen,
         currentUrl,
+        isWaitingForHuman,
         sendMessage,
         startBrowser,
         closeBrowser,
         clearChat,
+        resumeFromHuman,
+        stopProcessing,
     } = useAgentScenarioBuilder({ workflowId });
 
     const [inputValue, setInputValue] = useState('');
@@ -324,30 +327,84 @@ const AgentChat: React.FC<AgentChatProps> = ({ onActionsChange, onUrlChange }) =
                 <div ref={messagesEndRef} />
             </div>
 
+            {isWaitingForHuman && (
+                <div className={styles.humanBanner}>
+                    <div className={styles.humanBannerIcon}><FiUser /></div>
+                    <div className={styles.humanBannerText}>
+                        <strong>AI가 도움을 요청합니다</strong>
+                        <span>브라우저에서 직접 작업한 후 &apos;완료&apos; 버튼을 클릭하세요</span>
+                    </div>
+                    <button
+                        className={styles.humanResumeBtn}
+                        onClick={() => {
+                            const msg = inputValue.trim() || undefined;
+                            setInputValue('');
+                            if (textareaRef.current) textareaRef.current.style.height = 'auto';
+                            resumeFromHuman(msg);
+                        }}
+                    >
+                        완료
+                    </button>
+                </div>
+            )}
+
             <div className={styles.inputArea}>
                 <textarea
                     ref={textareaRef}
                     className={styles.input}
-                    placeholder="예: 로그인 페이지에서 아이디와 비밀번호를 입력하고 로그인 버튼을 클릭해줘"
+                    placeholder={isWaitingForHuman
+                        ? '(선택) 추가 지시를 입력하세요...'
+                        : isProcessing
+                            ? '처리 중... 중지 후 메시지를 보낼 수 있습니다'
+                            : '예: 로그인 페이지에서 아이디와 비밀번호를 입력하고 로그인 버튼을 클릭해줘'}
                     value={inputValue}
                     onChange={(e) => {
                         setInputValue(e.target.value);
-                        // 자동 높이 조절
                         const ta = e.target;
                         ta.style.height = 'auto';
                         ta.style.height = `${Math.min(ta.scrollHeight, 200)}px`;
                     }}
-                    onKeyDown={handleKeyDown}
-                    disabled={isProcessing}
+                    onKeyDown={(e) => {
+                        if (e.key === 'Enter' && !e.shiftKey) {
+                            e.preventDefault();
+                            if (isWaitingForHuman) {
+                                const msg = inputValue.trim() || undefined;
+                                setInputValue('');
+                                if (textareaRef.current) textareaRef.current.style.height = 'auto';
+                                resumeFromHuman(msg);
+                            } else if (!isProcessing) {
+                                handleSend();
+                            }
+                        }
+                    }}
                     rows={1}
                 />
-                <button
-                    className={styles.sendBtn}
-                    onClick={handleSend}
-                    disabled={isProcessing || !inputValue.trim()}
-                >
-                    <FiSend />
-                </button>
+                {isProcessing && !isWaitingForHuman ? (
+                    <button
+                        className={styles.stopBtn}
+                        onClick={stopProcessing}
+                        title="처리 중지"
+                    >
+                        <FiSquare />
+                    </button>
+                ) : (
+                    <button
+                        className={isWaitingForHuman ? styles.resumeBtn : styles.sendBtn}
+                        onClick={() => {
+                            if (isWaitingForHuman) {
+                                const msg = inputValue.trim() || undefined;
+                                setInputValue('');
+                                if (textareaRef.current) textareaRef.current.style.height = 'auto';
+                                resumeFromHuman(msg);
+                            } else {
+                                handleSend();
+                            }
+                        }}
+                        disabled={!isWaitingForHuman && !inputValue.trim()}
+                    >
+                        {isWaitingForHuman ? <FiCheck /> : <FiSend />}
+                    </button>
+                )}
             </div>
         </div>
     );
