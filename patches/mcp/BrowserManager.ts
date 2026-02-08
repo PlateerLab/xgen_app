@@ -209,6 +209,13 @@ class BrowserManager {
     // Helper methods for scenario execution
 
     /**
+     * 셀렉터/값 문자열을 JS 싱글쿼트 리터럴용으로 이스케이프
+     */
+    private escapeForJS(str: string): string {
+        return str.replace(/\\/g, '\\\\').replace(/'/g, "\\'");
+    }
+
+    /**
      * URL 이동
      */
     async navigate(url: string): Promise<MCPToolResult> {
@@ -221,7 +228,7 @@ class BrowserManager {
     async click(selector: string): Promise<MCPToolResult> {
         // browser_click은 ref(접근성 트리 참조)가 필요하므로 CSS selector에는 run_code 사용
         const code = `async (page) => {
-            await page.click('${selector.replace(/'/g, "\\'")}');
+            await page.click('${this.escapeForJS(selector)}');
         }`;
         return this.callTool('browser_run_code', { code });
     }
@@ -230,10 +237,9 @@ class BrowserManager {
      * 텍스트 입력 (fill)
      */
     async fill(selector: string, value: string): Promise<MCPToolResult> {
-        // browser_type 대신 browser_fill 또는 run_code 사용
         const code = `async (page) => {
-            const element = await page.locator('${selector.replace(/'/g, "\\'")}');
-            await element.fill('${value.replace(/'/g, "\\'")}');
+            const element = await page.locator('${this.escapeForJS(selector)}');
+            await element.fill('${this.escapeForJS(value)}');
         }`;
         return this.callTool('browser_run_code', { code });
     }
@@ -243,8 +249,8 @@ class BrowserManager {
      */
     async type(selector: string, value: string): Promise<MCPToolResult> {
         const code = `async (page) => {
-            const element = await page.locator('${selector.replace(/'/g, "\\'")}');
-            await element.type('${value.replace(/'/g, "\\'")}');
+            const element = await page.locator('${this.escapeForJS(selector)}');
+            await element.type('${this.escapeForJS(value)}');
         }`;
         return this.callTool('browser_run_code', { code });
     }
@@ -254,7 +260,7 @@ class BrowserManager {
      */
     async selectOption(selector: string, value: string): Promise<MCPToolResult> {
         const code = `async (page) => {
-            await page.selectOption('${selector.replace(/'/g, "\\'")}', '${value.replace(/'/g, "\\'")}');
+            await page.selectOption('${this.escapeForJS(selector)}', '${this.escapeForJS(value)}');
         }`;
         return this.callTool('browser_run_code', { code });
     }
@@ -271,7 +277,7 @@ class BrowserManager {
      */
     async hover(selector: string): Promise<MCPToolResult> {
         const code = `async (page) => {
-            await page.hover('${selector.replace(/'/g, "\\'")}');
+            await page.hover('${this.escapeForJS(selector)}');
         }`;
         return this.callTool('browser_run_code', { code });
     }
@@ -288,6 +294,43 @@ class BrowserManager {
      */
     async wait(ms: number): Promise<void> {
         await new Promise((resolve) => setTimeout(resolve, ms));
+    }
+
+    /**
+     * 페이지 로드 상태 대기 (load, domcontentloaded, networkidle)
+     */
+    async waitForLoadState(state: string = 'load', timeout: number = 10000): Promise<MCPToolResult> {
+        const code = `async (page) => {
+            try {
+                await page.waitForLoadState('${this.escapeForJS(state)}', { timeout: ${timeout} });
+                return 'loaded';
+            } catch (e) {
+                return 'timeout';
+            }
+        }`;
+        return this.callTool('browser_run_code', { code });
+    }
+
+    /**
+     * 셀렉터가 나타날 때까지 대기 (최대 timeout ms)
+     */
+    async waitForSelector(selector: string, timeout: number = 10000): Promise<MCPToolResult> {
+        const code = `async (page) => {
+            try {
+                await page.locator('${this.escapeForJS(selector)}').waitFor({ state: 'visible', timeout: ${timeout} });
+                return 'found';
+            } catch (e) {
+                return 'timeout';
+            }
+        }`;
+        return this.callTool('browser_run_code', { code });
+    }
+
+    /**
+     * 접근성 스냅샷 (페이지 구조를 텍스트로 반환)
+     */
+    async snapshot(): Promise<MCPToolResult> {
+        return this.callTool('browser_snapshot', {});
     }
 
     /**

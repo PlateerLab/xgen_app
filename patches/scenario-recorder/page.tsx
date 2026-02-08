@@ -21,9 +21,12 @@ import {
     FiGlobe,
     FiExternalLink,
     FiMonitor,
+    FiMessageSquare,
+    FiVideo,
 } from 'react-icons/fi';
 import ActionList from './components/ActionList';
 import ActionEditor from './components/ActionEditor';
+import AgentChat from './components/AgentChat';
 import ScenarioList from './components/ScenarioList';
 import SaveScenarioModal from './components/SaveScenarioModal';
 import ExecuteScenarioModal from './components/ExecuteScenarioModal';
@@ -51,9 +54,15 @@ import type { RecordedAction, Scenario, RecordingSession } from './types';
 import styles from './ScenarioRecorder.module.scss';
 
 type RecordingMode = 'popup' | 'mcp' | 'tauri-mcp';
+type BuilderMode = 'manual' | 'agent';
 
 const ScenarioRecorderPage: React.FC = () => {
     const router = useRouter();
+
+    // Builder mode: manual recording vs AI agent
+    const [builderMode, setBuilderMode] = useState<BuilderMode>('manual');
+    const [agentActions, setAgentActions] = useState<Partial<RecordedAction>[]>([]);
+    const [agentUrl, setAgentUrl] = useState<string>('');
 
     // Recording state
     const [isRecording, setIsRecording] = useState(false);
@@ -209,6 +218,7 @@ const ScenarioRecorderPage: React.FC = () => {
                 element_tag: partialAction.element_tag,
                 element_text: partialAction.element_text,
                 url: (partialAction as any).url,
+                page_url: (partialAction as any).page_url,
                 wait_after: partialAction.wait_after ?? 0,
                 only_if_confirmed: partialAction.only_if_confirmed ?? false,
                 in_loop: (partialAction as any).in_loop ?? false,
@@ -489,20 +499,33 @@ const ScenarioRecorderPage: React.FC = () => {
     const handleSaveScenario = async (name: string, description: string, tags: string[]) => {
         console.log('[DEBUG][handleSaveScenario] ========== SAVE START ==========');
         console.log('[DEBUG][handleSaveScenario] name:', name, 'description:', description, 'tags:', tags);
-        console.log('[DEBUG][handleSaveScenario] actions count:', actions.length, 'mode:', recordingMode);
-        console.log('[DEBUG][handleSaveScenario] Raw actions:', JSON.stringify(actions, null, 2));
 
-        if (actions.length === 0) {
+        // Agent 모드 시 agentActions 사용, Manual 모드 시 actions 사용
+        const actionsToSave = builderMode === 'agent' ? agentActions as RecordedAction[] : actions;
+        const baseUrl = builderMode === 'agent' ? agentUrl : (startUrl || currentUrl);
+
+        console.log('[DEBUG][handleSaveScenario] actions count:', actionsToSave.length, 'builderMode:', builderMode);
+        console.log('[DEBUG][handleSaveScenario] Raw actions:', JSON.stringify(actionsToSave, null, 2));
+
+        if (actionsToSave.length === 0) {
             setError('No actions to save');
             return;
         }
 
         setIsLoading(true);
         try {
-            const isLocalMode = recordingMode === 'popup' || recordingMode === 'tauri-mcp';
+            const isLocalMode = builderMode === 'agent' || recordingMode === 'popup' || recordingMode === 'tauri-mcp';
             console.log('[DEBUG][handleSaveScenario] isLocalMode:', isLocalMode);
+            // 타임스탬프 기준으로 정렬 (폴링 수집 순서가 아닌 실제 발생 순서)
+            const sortedActions = [...actionsToSave].sort((a, b) => {
+                const ta = a.timestamp ? new Date(a.timestamp).getTime() : 0;
+                const tb = b.timestamp ? new Date(b.timestamp).getTime() : 0;
+                return ta - tb;
+            });
+            console.log('[DEBUG][handleSaveScenario] sortedActions order:', sortedActions.map(a => `${a.type}@${a.timestamp}`));
+
             // 백엔드 pydantic 검증을 위해 모든 필수 필드 보장
-            const sanitizedActions = actions.map((a) => ({
+            const sanitizedActions = sortedActions.map((a) => ({
                 action_id: a.action_id,
                 type: a.type,
                 timestamp: a.timestamp || new Date().toISOString(),
@@ -524,6 +547,7 @@ const ScenarioRecorderPage: React.FC = () => {
                 in_loop: a.in_loop ?? false,
                 ...(a.element_tag ? { element_tag: a.element_tag } : {}),
                 ...(a.element_text ? { element_text: a.element_text } : {}),
+                ...(a.page_url ? { page_url: a.page_url } : {}),
                 ...(a.screenshot_before ? { screenshot_before: a.screenshot_before } : {}),
                 ...(a.name ? { name: a.name } : {}),
                 ...(a.description ? { description: a.description } : {}),
@@ -532,7 +556,7 @@ const ScenarioRecorderPage: React.FC = () => {
             const scenarioData = isLocalMode ? {
                 name,
                 description,
-                base_url: startUrl || currentUrl,
+                base_url: baseUrl,
                 tags,
                 scenario: {
                     scenario_id: `scenario_${Date.now()}`,
@@ -541,7 +565,7 @@ const ScenarioRecorderPage: React.FC = () => {
                     version: '1.0.0',
                     created_at: new Date().toISOString(),
                     updated_at: new Date().toISOString(),
-                    base_url: startUrl || currentUrl,
+                    base_url: baseUrl,
                     phases: [{
                         phase_id: `phase_${Date.now()}`,
                         name: 'Main',
@@ -565,7 +589,7 @@ const ScenarioRecorderPage: React.FC = () => {
                 session_id: sessionId || undefined,
                 name,
                 description,
-                base_url: startUrl || currentUrl,
+                base_url: baseUrl,
                 tags,
             };
 
@@ -813,27 +837,51 @@ const ScenarioRecorderPage: React.FC = () => {
                 <div className={styles.headerLeft}>
                     <h1 className={styles.title}>Scenario Recorder</h1>
                     <span className={styles.subtitle}>
-                        {recordingMode === 'tauri-mcp' && isTauriMCPOpen
-                            ? tauriInjectionStatus === 'pending' && !isTauriMCPRecording
-                                ? 'Initializing browser...'
-                                : tauriInjectionStatus === 'failed'
-                                    ? 'Browser injection failed'
-                                    : isTauriMCPRecording
-                                        ? `Recording... ${tauriActionCount} actions`
-                                        : showStopBanner
-                                            ? `Stopped — ${actions.length} actions recorded`
-                                            : 'Browser open'
-                            : isRecording
-                                ? isPaused
-                                    ? 'Recording Paused'
-                                    : 'Recording...'
-                                : 'Ready to Record'}
+                        {builderMode === 'agent'
+                            ? `AI Agent — ${agentActions.length} actions`
+                            : recordingMode === 'tauri-mcp' && isTauriMCPOpen
+                                ? tauriInjectionStatus === 'pending' && !isTauriMCPRecording
+                                    ? 'Initializing browser...'
+                                    : tauriInjectionStatus === 'failed'
+                                        ? 'Browser injection failed'
+                                        : isTauriMCPRecording
+                                            ? `Recording... ${tauriActionCount} actions`
+                                            : showStopBanner
+                                                ? `Stopped — ${actions.length} actions recorded`
+                                                : 'Browser open'
+                                : isRecording
+                                    ? isPaused
+                                        ? 'Recording Paused'
+                                        : 'Recording...'
+                                    : 'Ready to Record'}
                     </span>
                 </div>
 
                 <div className={styles.headerCenter}>
-                    {/* Recording Mode Toggle */}
+                    {/* Builder Mode Toggle: Manual vs AI Agent */}
                     <div className={styles.modeToggle}>
+                        <button
+                            className={`${styles.modeButton} ${builderMode === 'manual' ? styles.active : ''}`}
+                            onClick={() => setBuilderMode('manual')}
+                            disabled={isAnyRecordingActive}
+                            title="수동 녹화 모드"
+                        >
+                            <FiVideo />
+                            Manual
+                        </button>
+                        <button
+                            className={`${styles.modeButton} ${builderMode === 'agent' ? styles.active : ''}`}
+                            onClick={() => setBuilderMode('agent')}
+                            disabled={isAnyRecordingActive}
+                            title="AI 에이전트 시나리오 빌더"
+                        >
+                            <FiMessageSquare />
+                            AI Agent
+                        </button>
+                    </div>
+
+                    {/* Recording Mode Toggle (Manual mode only) */}
+                    {builderMode === 'manual' && <div className={styles.modeToggle}>
                         <button
                             className={`${styles.modeButton} ${recordingMode === 'popup' ? styles.active : ''}`}
                             onClick={() => setRecordingMode('popup')}
@@ -863,143 +911,152 @@ const ScenarioRecorderPage: React.FC = () => {
                                 Local
                             </button>
                         )}
-                    </div>
+                    </div>}
 
-                    <div className={styles.urlBar}>
-                        <FiGlobe className={styles.urlIcon} />
-                        <input
-                            type="text"
-                            placeholder="Enter start URL..."
-                            value={startUrl}
-                            onChange={(e) => setStartUrl(e.target.value)}
-                            className={styles.urlInput}
-                            disabled={isAnyRecordingActive}
-                        />
-                    </div>
+                    {builderMode === 'manual' && (
+                        <>
+                            <div className={styles.urlBar}>
+                                <FiGlobe className={styles.urlIcon} />
+                                <input
+                                    type="text"
+                                    placeholder="Enter start URL..."
+                                    value={startUrl}
+                                    onChange={(e) => setStartUrl(e.target.value)}
+                                    className={styles.urlInput}
+                                    disabled={isAnyRecordingActive}
+                                />
+                            </div>
 
-                    {recordingMode === 'mcp' && (
-                        <div className={styles.sessionBar}>
-                            <input
-                                type="text"
-                                placeholder="MCP Session ID"
-                                value={mcpSessionId}
-                                onChange={(e) => setMcpSessionId(e.target.value)}
-                                className={styles.sessionInput}
-                                disabled={isRecording}
-                            />
-                        </div>
-                    )}
-
-                    {/* Popup Status Indicator */}
-                    {recordingMode === 'popup' && isPopupOpen && (
-                        <div className={styles.popupStatus}>
-                            <span className={isPopupRecording ? styles.recordingDot : styles.pausedDot} />
-                            <span>{isPopupRecording ? 'Recording' : 'Paused'}</span>
-                            {popupCurrentUrl && (
-                                <span className={styles.popupUrl} title={popupCurrentUrl}>
-                                    {popupCurrentUrl.length > 40 ? popupCurrentUrl.substring(0, 40) + '...' : popupCurrentUrl}
-                                </span>
+                            {recordingMode === 'mcp' && (
+                                <div className={styles.sessionBar}>
+                                    <input
+                                        type="text"
+                                        placeholder="MCP Session ID"
+                                        value={mcpSessionId}
+                                        onChange={(e) => setMcpSessionId(e.target.value)}
+                                        className={styles.sessionInput}
+                                        disabled={isRecording}
+                                    />
+                                </div>
                             )}
-                        </div>
-                    )}
 
-                    {/* Tauri MCP Status Indicator */}
-                    {recordingMode === 'tauri-mcp' && isTauriMCPOpen && (
-                        <div className={styles.popupStatus}>
-                            <span className={
-                                tauriInjectionStatus === 'failed'
-                                    ? styles.pausedDot
-                                    : isTauriMCPRecording ? styles.recordingDot : styles.pausedDot
-                            } />
-                            <span>
-                                {tauriInjectionStatus === 'pending' && !isTauriMCPRecording
-                                    ? 'Initializing...'
-                                    : tauriInjectionStatus === 'failed'
-                                        ? 'Injection Failed'
-                                        : isTauriMCPRecording
-                                            ? `Recording... ${tauriActionCount} actions (${Math.floor(elapsedSeconds / 60)}:${String(elapsedSeconds % 60).padStart(2, '0')})`
-                                            : 'Stopped'}
-                            </span>
-                            {tauriMCPUrl && (
-                                <span className={styles.popupUrl} title={tauriMCPUrl}>
-                                    {tauriMCPUrl.length > 40 ? tauriMCPUrl.substring(0, 40) + '...' : tauriMCPUrl}
-                                </span>
+                            {/* Popup Status Indicator */}
+                            {recordingMode === 'popup' && isPopupOpen && (
+                                <div className={styles.popupStatus}>
+                                    <span className={isPopupRecording ? styles.recordingDot : styles.pausedDot} />
+                                    <span>{isPopupRecording ? 'Recording' : 'Paused'}</span>
+                                    {popupCurrentUrl && (
+                                        <span className={styles.popupUrl} title={popupCurrentUrl}>
+                                            {popupCurrentUrl.length > 40 ? popupCurrentUrl.substring(0, 40) + '...' : popupCurrentUrl}
+                                        </span>
+                                    )}
+                                </div>
                             )}
-                        </div>
-                    )}
 
-                    {/* MCP Mode Status Indicator */}
-                    {recordingMode === 'mcp' && isRecording && (
-                        <div className={styles.popupStatus}>
-                            <span className={isWsConnected ? styles.recordingDot : styles.pausedDot} />
-                            <span>{isWsConnected ? 'Live' : 'Polling'}</span>
-                            {currentUrl && (
-                                <span className={styles.popupUrl} title={currentUrl}>
-                                    {currentUrl.length > 40 ? currentUrl.substring(0, 40) + '...' : currentUrl}
-                                </span>
+                            {/* Tauri MCP Status Indicator */}
+                            {recordingMode === 'tauri-mcp' && isTauriMCPOpen && (
+                                <div className={styles.popupStatus}>
+                                    <span className={
+                                        tauriInjectionStatus === 'failed'
+                                            ? styles.pausedDot
+                                            : isTauriMCPRecording ? styles.recordingDot : styles.pausedDot
+                                    } />
+                                    <span>
+                                        {tauriInjectionStatus === 'pending' && !isTauriMCPRecording
+                                            ? 'Initializing...'
+                                            : tauriInjectionStatus === 'failed'
+                                                ? 'Injection Failed'
+                                                : isTauriMCPRecording
+                                                    ? `Recording... ${tauriActionCount} actions (${Math.floor(elapsedSeconds / 60)}:${String(elapsedSeconds % 60).padStart(2, '0')})`
+                                                    : 'Stopped'}
+                                    </span>
+                                    {tauriMCPUrl && (
+                                        <span className={styles.popupUrl} title={tauriMCPUrl}>
+                                            {tauriMCPUrl.length > 40 ? tauriMCPUrl.substring(0, 40) + '...' : tauriMCPUrl}
+                                        </span>
+                                    )}
+                                </div>
                             )}
-                        </div>
+
+                            {/* MCP Mode Status Indicator */}
+                            {recordingMode === 'mcp' && isRecording && (
+                                <div className={styles.popupStatus}>
+                                    <span className={isWsConnected ? styles.recordingDot : styles.pausedDot} />
+                                    <span>{isWsConnected ? 'Live' : 'Polling'}</span>
+                                    {currentUrl && (
+                                        <span className={styles.popupUrl} title={currentUrl}>
+                                            {currentUrl.length > 40 ? currentUrl.substring(0, 40) + '...' : currentUrl}
+                                        </span>
+                                    )}
+                                </div>
+                            )}
+                        </>
                     )}
                 </div>
 
                 <div className={styles.headerRight}>
-                    {!isAnyRecordingActive ? (
-                        <button
-                            className={`${styles.controlButton} ${styles.startButton}`}
-                            onClick={handleStartRecording}
-                            disabled={isStartDisabled}
-                        >
-                            <FiPlay />
-                            {recordingMode === 'popup'
-                                ? 'Open & Record'
-                                : recordingMode === 'tauri-mcp'
-                                    ? 'Start Local'
-                                    : 'Start Recording'}
-                        </button>
-                    ) : (
+                    {builderMode === 'manual' && (
                         <>
-                            <button
-                                className={`${styles.controlButton} ${styles.pauseButton}`}
-                                onClick={handlePauseRecording}
-                                disabled={isLoading}
-                            >
-                                {isPaused ? <FiPlay /> : <FiPause />}
-                                {isPaused ? 'Resume' : 'Pause'}
-                            </button>
-                            <button
-                                className={`${styles.controlButton} ${styles.stopButton}`}
-                                onClick={handleStopRecording}
-                                disabled={isLoading}
-                            >
-                                <FiSquare />
-                                Stop
-                            </button>
-                            {recordingMode === 'tauri-mcp' && (
+                            {!isAnyRecordingActive ? (
                                 <button
-                                    className={`${styles.controlButton} ${styles.stopButton}`}
-                                    onClick={closeTauriMCPBrowser}
-                                    title="Close Playwright browser"
+                                    className={`${styles.controlButton} ${styles.startButton}`}
+                                    onClick={handleStartRecording}
+                                    disabled={isStartDisabled}
                                 >
-                                    <FiSquare />
-                                    Close
+                                    <FiPlay />
+                                    {recordingMode === 'popup'
+                                        ? 'Open & Record'
+                                        : recordingMode === 'tauri-mcp'
+                                            ? 'Start Local'
+                                            : 'Start Recording'}
                                 </button>
+                            ) : (
+                                <>
+                                    <button
+                                        className={`${styles.controlButton} ${styles.pauseButton}`}
+                                        onClick={handlePauseRecording}
+                                        disabled={isLoading}
+                                    >
+                                        {isPaused ? <FiPlay /> : <FiPause />}
+                                        {isPaused ? 'Resume' : 'Pause'}
+                                    </button>
+                                    <button
+                                        className={`${styles.controlButton} ${styles.stopButton}`}
+                                        onClick={handleStopRecording}
+                                        disabled={isLoading}
+                                    >
+                                        <FiSquare />
+                                        Stop
+                                    </button>
+                                    {recordingMode === 'tauri-mcp' && (
+                                        <button
+                                            className={`${styles.controlButton} ${styles.stopButton}`}
+                                            onClick={closeTauriMCPBrowser}
+                                            title="Close Playwright browser"
+                                        >
+                                            <FiSquare />
+                                            Close
+                                        </button>
+                                    )}
+                                </>
                             )}
+
+                            <button
+                                className={`${styles.controlButton} ${styles.importButton}`}
+                                onClick={handleImportClick}
+                                disabled={isRecording}
+                                title="Import scenario from JSON file (Chrome Extension export)"
+                            >
+                                <FiUpload />
+                                Import
+                            </button>
                         </>
                     )}
 
                     <button
-                        className={`${styles.controlButton} ${styles.importButton}`}
-                        onClick={handleImportClick}
-                        disabled={isRecording}
-                        title="Import scenario from JSON file (Chrome Extension export)"
-                    >
-                        <FiUpload />
-                        Import
-                    </button>
-                    <button
                         className={`${styles.controlButton} ${styles.saveButton} ${showStopBanner ? styles.saveButtonHighlight : ''}`}
                         onClick={() => setShowSaveModal(true)}
-                        disabled={actions.length === 0}
+                        disabled={builderMode === 'agent' ? agentActions.length === 0 : actions.length === 0}
                     >
                         <FiSave />
                         Save
@@ -1055,76 +1112,133 @@ const ScenarioRecorderPage: React.FC = () => {
 
             {/* Main Content */}
             <main className={styles.main}>
-                {/* Center Panel - Actions or Scenarios */}
-                <div className={styles.centerPanel}>
-                    <div className={styles.panelTabs}>
-                        <button
-                            className={`${styles.panelTab} ${activePanel === 'actions' ? styles.active : ''}`}
-                            onClick={() => setActivePanel('actions')}
-                        >
-                            <FiList />
-                            Actions ({actions.length})
-                        </button>
-                        <button
-                            className={`${styles.panelTab} ${activePanel === 'scenarios' ? styles.active : ''}`}
-                            onClick={() => setActivePanel('scenarios')}
-                        >
-                            <FiList />
-                            Scenarios ({scenarios.length})
-                        </button>
-                        <button
-                            className={`${styles.panelTab} ${activePanel === 'logs' ? styles.active : ''}`}
-                            onClick={() => setActivePanel('logs')}
-                        >
-                            <FiList />
-                            Logs
-                        </button>
-                    </div>
+                {builderMode === 'agent' ? (
+                    <>
+                        {/* Left Panel - AI Chat */}
+                        <div className={styles.centerPanel}>
+                            <AgentChat
+                                onActionsChange={setAgentActions}
+                                onUrlChange={setAgentUrl}
+                            />
+                        </div>
 
-                    <div className={styles.panelContent}>
-                        {activePanel === 'actions' && (
-                            <ActionList
-                                actions={actions}
-                                selectedAction={selectedAction}
-                                onActionSelect={handleActionSelect}
-                                onActionDelete={handleActionDelete}
-                                isRecording={isRecording}
-                            />
-                        )}
-                        {activePanel === 'scenarios' && (
-                            <ScenarioList
-                                scenarios={scenarios}
-                                selectedScenario={selectedScenario}
-                                onScenarioSelect={handleScenarioSelect}
-                                onScenarioExecute={handleExecuteScenario}
-                                onScenarioEdit={handleEditScenario}
-                                onRefresh={loadScenarios}
-                            />
-                        )}
-                        {activePanel === 'logs' && (
-                            <ExecutionLogsPanel
-                                scenarioId={selectedScenario?.scenario_id}
-                            />
-                        )}
-                    </div>
-                </div>
+                        {/* Right Panel - Agent Actions + Scenarios */}
+                        <div className={styles.rightPanel}>
+                            <div className={styles.panelTabs}>
+                                <button
+                                    className={`${styles.panelTab} ${activePanel === 'actions' ? styles.active : ''}`}
+                                    onClick={() => setActivePanel('actions')}
+                                >
+                                    <FiList />
+                                    Actions ({agentActions.length})
+                                </button>
+                                <button
+                                    className={`${styles.panelTab} ${activePanel === 'scenarios' ? styles.active : ''}`}
+                                    onClick={() => setActivePanel('scenarios')}
+                                >
+                                    <FiList />
+                                    Scenarios ({scenarios.length})
+                                </button>
+                            </div>
+                            <div className={styles.panelContent}>
+                                {activePanel === 'actions' && (
+                                    <ActionList
+                                        actions={agentActions as RecordedAction[]}
+                                        selectedAction={selectedAction}
+                                        onActionSelect={handleActionSelect}
+                                        onActionDelete={(id) => {
+                                            setAgentActions(prev => prev.filter(a => a.action_id !== id));
+                                        }}
+                                        isRecording={false}
+                                    />
+                                )}
+                                {activePanel === 'scenarios' && (
+                                    <ScenarioList
+                                        scenarios={scenarios}
+                                        selectedScenario={selectedScenario}
+                                        onScenarioSelect={handleScenarioSelect}
+                                        onScenarioExecute={handleExecuteScenario}
+                                        onScenarioEdit={handleEditScenario}
+                                        onRefresh={loadScenarios}
+                                    />
+                                )}
+                            </div>
+                        </div>
+                    </>
+                ) : (
+                    <>
+                        {/* Center Panel - Actions or Scenarios */}
+                        <div className={styles.centerPanel}>
+                            <div className={styles.panelTabs}>
+                                <button
+                                    className={`${styles.panelTab} ${activePanel === 'actions' ? styles.active : ''}`}
+                                    onClick={() => setActivePanel('actions')}
+                                >
+                                    <FiList />
+                                    Actions ({actions.length})
+                                </button>
+                                <button
+                                    className={`${styles.panelTab} ${activePanel === 'scenarios' ? styles.active : ''}`}
+                                    onClick={() => setActivePanel('scenarios')}
+                                >
+                                    <FiList />
+                                    Scenarios ({scenarios.length})
+                                </button>
+                                <button
+                                    className={`${styles.panelTab} ${activePanel === 'logs' ? styles.active : ''}`}
+                                    onClick={() => setActivePanel('logs')}
+                                >
+                                    <FiList />
+                                    Logs
+                                </button>
+                            </div>
 
-                {/* Right Panel - Action Editor */}
-                <div className={styles.rightPanel}>
-                    <div className={styles.panelHeader}>
-                        <h2>
-                            {selectedAction
-                                ? `Edit Action: ${selectedAction.type}`
-                                : 'Action Details'}
-                        </h2>
-                    </div>
-                    <ActionEditor
-                        action={selectedAction}
-                        onUpdate={handleActionUpdate}
-                        onTestSelector={handleTestSelector}
-                        disabled={isRecording && !isPaused}
-                    />
-                </div>
+                            <div className={styles.panelContent}>
+                                {activePanel === 'actions' && (
+                                    <ActionList
+                                        actions={actions}
+                                        selectedAction={selectedAction}
+                                        onActionSelect={handleActionSelect}
+                                        onActionDelete={handleActionDelete}
+                                        isRecording={isRecording}
+                                    />
+                                )}
+                                {activePanel === 'scenarios' && (
+                                    <ScenarioList
+                                        scenarios={scenarios}
+                                        selectedScenario={selectedScenario}
+                                        onScenarioSelect={handleScenarioSelect}
+                                        onScenarioExecute={handleExecuteScenario}
+                                        onScenarioEdit={handleEditScenario}
+                                        onRefresh={loadScenarios}
+                                    />
+                                )}
+                                {activePanel === 'logs' && (
+                                    <ExecutionLogsPanel
+                                        scenarioId={selectedScenario?.scenario_id}
+                                    />
+                                )}
+                            </div>
+                        </div>
+
+                        {/* Right Panel - Action Editor */}
+                        <div className={styles.rightPanel}>
+                            <div className={styles.panelHeader}>
+                                <h2>
+                                    {selectedAction
+                                        ? `Edit Action: ${selectedAction.type}`
+                                        : 'Action Details'}
+                                </h2>
+                            </div>
+                            <ActionEditor
+                                action={selectedAction}
+                                onUpdate={handleActionUpdate}
+                                onTestSelector={handleTestSelector}
+                                disabled={isRecording && !isPaused}
+                            />
+                        </div>
+                    </>
+                )}
             </main>
 
             {/* Save Modal */}

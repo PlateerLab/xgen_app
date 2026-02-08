@@ -137,6 +137,33 @@ const CAPTURE_SCRIPT_BODY = `
                 }
             }, true);
 
+            // form submit 이벤트 캡처 (로그인 버튼 등)
+            document.addEventListener('submit', function(e) {
+                if (XGEN_RECORDER.paused) return;
+                var form = e.target;
+                if (!form || form.tagName !== 'FORM') return;
+
+                // submit 버튼 찾기
+                var submitBtn = form.querySelector('button[type="submit"], input[type="submit"], button:not([type])');
+                var selector = submitBtn ? XGEN_RECORDER.generateSelector(submitBtn) : XGEN_RECORDER.generateSelector(form);
+                var alternatives = submitBtn ? XGEN_RECORDER.generateSelectorAlternatives(submitBtn) : XGEN_RECORDER.generateSelectorAlternatives(form);
+
+                XGEN_RECORDER.actions.push({
+                    type: 'action',
+                    action: {
+                        type: 'click',
+                        selector: selector,
+                        selectorAlternatives: alternatives,
+                        timestamp: Date.now(),
+                        metadata: {
+                            tag: submitBtn ? submitBtn.tagName.toLowerCase() : 'form',
+                            text: submitBtn ? (submitBtn.textContent || submitBtn.value || '').trim().substring(0, 50) : 'form-submit',
+                            formAction: form.action || null
+                        }
+                    }
+                });
+            }, true);
+
             window.addEventListener('beforeunload', function() {
                 XGEN_RECORDER.saveToStorage();
             });
@@ -208,11 +235,30 @@ const CAPTURE_SCRIPT_BODY = `
         },
 
         generateSelector: function(el) {
+            // 1순위: data-testid (가장 안정적)
+            if (el.dataset && el.dataset.testid) {
+                return '[data-testid="' + el.dataset.testid + '"]';
+            }
+            // 2순위: aria-label (고유한 경우)
+            var ariaLabel = el.getAttribute('aria-label');
+            if (ariaLabel) {
+                var ariaSelector = el.tagName.toLowerCase() + '[aria-label="' + ariaLabel.replace(/"/g, '\\\\"') + '"]';
+                try {
+                    if (document.querySelectorAll(ariaSelector).length === 1) return ariaSelector;
+                } catch(e) {}
+            }
+            // 3순위: id
             if (el.id) return '#' + CSS.escape(el.id);
+            // 4순위: name
             if (el.name) return el.tagName.toLowerCase() + '[name="' + el.name + '"]';
-
+            // 5순위: 클래스 (CSS module 해시 필터링)
             if (el.className && typeof el.className === 'string') {
-                var classes = el.className.split(' ').filter(function(c) { return c.length > 0 && c.indexOf('__') !== 0; });
+                var classes = el.className.split(' ').filter(function(c) {
+                    if (c.length === 0) return false;
+                    if (c.indexOf('__') !== -1) return false;
+                    if (/___[a-zA-Z0-9]{5,}$/.test(c)) return false;
+                    return true;
+                });
                 if (classes.length > 0) {
                     var selector = el.tagName.toLowerCase() + '.' + classes.map(function(c) { return CSS.escape(c); }).join('.');
                     try {
@@ -249,8 +295,23 @@ const CAPTURE_SCRIPT_BODY = `
         generateSelectorAlternatives: function(el) {
             var alternatives = [];
 
+            // data-testid (최고 안정성)
+            if (el.dataset && el.dataset.testid) {
+                alternatives.push({
+                    selector: '[data-testid="' + el.dataset.testid + '"]',
+                    type: 'testid', confidence: 1.0
+                });
+            }
             if (el.id) {
-                alternatives.push({ selector: '#' + CSS.escape(el.id), type: 'id', confidence: 1.0 });
+                alternatives.push({ selector: '#' + CSS.escape(el.id), type: 'id', confidence: 0.95 });
+            }
+            // aria-label
+            var ariaLabel = el.getAttribute('aria-label');
+            if (ariaLabel) {
+                alternatives.push({
+                    selector: el.tagName.toLowerCase() + '[aria-label="' + ariaLabel.replace(/"/g, '\\\\"') + '"]',
+                    type: 'aria', confidence: 0.9
+                });
             }
             if (el.name) {
                 alternatives.push({
@@ -259,7 +320,12 @@ const CAPTURE_SCRIPT_BODY = `
                 });
             }
             if (el.className && typeof el.className === 'string') {
-                var classes = el.className.split(' ').filter(function(c) { return c.length > 0 && c.indexOf('__') !== 0; });
+                var classes = el.className.split(' ').filter(function(c) {
+                    if (c.length === 0) return false;
+                    if (c.indexOf('__') !== -1) return false;
+                    if (/___[a-zA-Z0-9]{5,}$/.test(c)) return false;
+                    return true;
+                });
                 if (classes.length > 0) {
                     alternatives.push({
                         selector: el.tagName.toLowerCase() + '.' + classes.map(function(c) { return CSS.escape(c); }).join('.'),
@@ -315,6 +381,7 @@ export function useTauriMCPRecording(
     const isPausedRef = useRef(false);
     const isStoppingRef = useRef(false);
     const actionCountRef = useRef(0);
+    const lastEmittedActionRef = useRef<{ type: string; url?: string } | null>(null);
 
     // 폴링 정리
     const stopPolling = useCallback(() => {
@@ -423,7 +490,7 @@ export function useTauriMCPRecording(
                             const a = event.action;
                             const mappedType = a.type === 'input' ? 'type' : a.type === 'keypress' ? 'press_key' : (a.type === 'check' || a.type === 'radio') ? 'click' : a.type;
                             console.log(`[DEBUG][collectActions] Processing action: raw_type=${a.type} → mapped_type=${mappedType}, selector=${a.selector || '(none)'}, value=${a.value || '(none)'}, metadata=`, a.metadata);
-                            onAction?.({
+                            const emitted = {
                                 action_id: `action_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`,
                                 type: mappedType,
                                 selector: a.selector || '',
@@ -438,15 +505,18 @@ export function useTauriMCPRecording(
                                 timestamp: new Date(a.timestamp).toISOString(),
                                 element_tag: a.metadata?.tag,
                                 element_text: a.metadata?.text,
+                                page_url: url || undefined,
                                 wait_after: 0,
                                 only_if_confirmed: false,
                                 in_loop: false,
-                            });
+                            };
+                            lastEmittedActionRef.current = { type: mappedType };
+                            onAction?.(emitted);
                         } else if (event.type === 'navigate' && event.url) {
                             console.log(`[DEBUG][collectActions] Navigate event: url=${event.url}`);
                             setCurrentUrl(event.url);
                             onNavigate?.(event.url);
-                            onAction?.({
+                            const emitted = {
                                 action_id: `action_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`,
                                 type: 'navigate',
                                 selector: '',
@@ -457,10 +527,13 @@ export function useTauriMCPRecording(
                                 timestamp: new Date().toISOString(),
                                 element_tag: '',
                                 element_text: event.url,
+                                page_url: url || undefined,
                                 wait_after: 0,
                                 only_if_confirmed: false,
                                 in_loop: false,
-                            });
+                            };
+                            lastEmittedActionRef.current = { type: 'navigate', url: event.url };
+                            onAction?.(emitted);
                         }
                     }
                 }
@@ -653,11 +726,41 @@ export function useTauriMCPRecording(
                         emptyPolls = 0;
                     }
 
-                    // URL 변경 감지 → 재주입
+                    // URL 변경 감지 → navigate 액션 자동 삽입 + 재주입
                     if (url) {
                         const cleanUrl = url.replace(/^"|"$/g, '');
                         if (cleanUrl && cleanUrl !== lastUrlRef.current) {
                             console.log(`[TauriMCPRecording] URL changed: ${lastUrlRef.current} → ${cleanUrl}`);
+
+                            // 중복 체크: 마지막 emitted 액션이 같은 URL의 navigate면 스킵
+                            const isDuplicate = lastEmittedActionRef.current?.type === 'navigate'
+                                && lastEmittedActionRef.current?.url === cleanUrl;
+
+                            if (!isDuplicate) {
+                                // navigate 액션 자동 삽입 (크로스오리진 이동 시 캡처 스크립트가 못 잡으므로)
+                                onAction?.({
+                                    action_id: `action_${Date.now()}_nav_${Math.random().toString(36).substr(2, 9)}`,
+                                    type: 'navigate',
+                                    selector: '',
+                                    selector_alternatives: [],
+                                    url: cleanUrl,
+                                    value: cleanUrl,
+                                    value_type: 'literal',
+                                    timestamp: new Date().toISOString(),
+                                    element_tag: '',
+                                    element_text: cleanUrl,
+                                    page_url: cleanUrl,
+                                    wait_after: 0,
+                                    only_if_confirmed: false,
+                                    in_loop: false,
+                                } as any);
+                                lastEmittedActionRef.current = { type: 'navigate', url: cleanUrl };
+                                actionCountRef.current += 1;
+                                setActionCount(actionCountRef.current);
+                            } else {
+                                console.log(`[TauriMCPRecording] Skipping duplicate navigate: ${cleanUrl}`);
+                            }
+
                             lastUrlRef.current = cleanUrl;
                             setCurrentUrl(cleanUrl);
                             await injectCaptureScript();
@@ -683,7 +786,7 @@ export function useTauriMCPRecording(
 
         // stopPolling에서 사용할 cleanup
         pollingRef.current = { cancel: () => { active = false; } } as any;
-    }, [stopPolling, collectActions, injectCaptureScript, checkAndSwitchToNewTab]);
+    }, [stopPolling, collectActions, injectCaptureScript, checkAndSwitchToNewTab, onAction]);
 
     // cleanup on unmount
     useEffect(() => {
@@ -714,6 +817,7 @@ export function useTauriMCPRecording(
             setIsOpen(true);
             setActionCount(0);
             actionCountRef.current = 0;
+            lastEmittedActionRef.current = null;
             setInjectionStatus('pending');
 
             // 2. addInitScript 등록 (네비게이션 시 자동 재주입)
@@ -811,6 +915,7 @@ export function useTauriMCPRecording(
         setRecordingStartTime(null);
         isPausedRef.current = false;
         lastUrlRef.current = null;
+        lastEmittedActionRef.current = null;
 
         try {
             await browserManager.closeBrowser();
