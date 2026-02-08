@@ -177,6 +177,8 @@ const SYSTEM_PROMPT_FULL = `당신은 브라우저 자동화 에이전트입니�
 4. 클릭/입력 후 화면 변화 확인하려면 snapshot 다시 찍기.
 5. 같은 작업 3회 반복 금지. 안 되면 다른 방법 시도.
 6. 결과는 1~2문장만. 보고서 쓰지 마세요.
+7. **사용자가 요청한 전체 작업이 완료될 때까지 계속 진행하세요.** 한 단계만 완료하고 멈추지 마세요.
+8. 작업 중간에 텍스트로만 상태 보고를 하지 마세요. 항상 다음 <action>을 포함하세요.
 
 ## 동적 UI (Nexacro, SAP 등)
 - 좌측 메뉴 트리가 snapshot 대부분 차지 → focused_snapshot으로 작업 영역만
@@ -1140,9 +1142,9 @@ export function useAgentScenarioBuilder(options?: UseAgentScenarioBuilderOptions
                         continue;
                     }
 
-                    // 보고서 모드 감지: round > 0이고 action 없이 긴 텍스트 → 한 번 재시도
+                    // 보고서 모드 감지: round > 0이고 action 없이 텍스트 → 최대 2번 재시도
                     // (LLM이 "정리하겠습니다", "요약" 등 보고서를 쓰다가 action을 빠뜨린 경우)
-                    if (round > 0 && round < MAX_ROUNDS - 1 && textOnlyRetries < 1 && text.length > 200) {
+                    if (round > 0 && round < MAX_ROUNDS - 1 && textOnlyRetries < 2) {
                         textOnlyRetries++;
                         const nudgeMsg: ChatMessage = {
                             id: `msg_${Date.now()}_nudge`,
@@ -1162,16 +1164,24 @@ export function useAgentScenarioBuilder(options?: UseAgentScenarioBuilderOptions
                         continue;
                     }
 
-                    // 최종 답변 — 도구 호출 없음
+                    // 액션 없이 텍스트만 반환 → 자동 종료 대신 human-in-the-loop 진입
+                    // 사용자가 "계속해"하면 이어서 작업, 아니면 자연스럽게 종료
                     const assistantMsg: ChatMessage = {
                         id: `msg_${Date.now()}_${round}`,
                         role: 'assistant',
-                        content: text,
+                        content: text + '\n\n추가 작업이 필요하면 계속 버튼을 누르거나 메시지를 입력해주세요.',
                         timestamp: new Date(),
                     };
                     conversationRef.current = [...conversationRef.current, assistantMsg];
                     setMessages([...conversationRef.current]);
-                    break outerLoop;
+
+                    // human-in-the-loop: 사용자가 추가 지시를 줄 수 있음
+                    const userResponse = await pauseForHuman();
+                    const resumeMsg = buildResumeContext(userResponse);
+                    conversationRef.current = [...conversationRef.current, resumeMsg];
+                    setMessages([...conversationRef.current]);
+                    textOnlyRetries = 0; // 리셋
+                    continue;
                 }
 
                 // 무한 루프 감지: 같은 도구 조합이 연속으로 반복되면 일시정지
