@@ -101,17 +101,6 @@ const ScenarioRecorderPage: React.FC = () => {
     // 녹화 경과 시간 (초)
     const [elapsedSeconds, setElapsedSeconds] = useState(0);
 
-    // 녹화 타이머
-    useEffect(() => {
-        if (!tauriRecordingStartTime || !isTauriMCPRecording) {
-            return;
-        }
-        const timer = setInterval(() => {
-            setElapsedSeconds(Math.floor((Date.now() - tauriRecordingStartTime) / 1000));
-        }, 1000);
-        return () => clearInterval(timer);
-    }, [tauriRecordingStartTime, isTauriMCPRecording]);
-
     // Refs
     const pollingRef = useRef<NodeJS.Timeout | null>(null);
     const actionIdCounter = useRef<number>(0);
@@ -231,6 +220,17 @@ const ScenarioRecorderPage: React.FC = () => {
             setIsPaused(false);
         },
     });
+
+    // 녹화 타이머 (useTauriMCPRecording 호출 후에 위치해야 TDZ 에러 방지)
+    useEffect(() => {
+        if (!tauriRecordingStartTime || !isTauriMCPRecording) {
+            return;
+        }
+        const timer = setInterval(() => {
+            setElapsedSeconds(Math.floor((Date.now() - tauriRecordingStartTime) / 1000));
+        }, 1000);
+        return () => clearInterval(timer);
+    }, [tauriRecordingStartTime, isTauriMCPRecording]);
 
     // Load scenarios on mount
     useEffect(() => {
