@@ -520,6 +520,42 @@ export function useTauriMCPRecording(
         return false;
     }, []);
 
+    // 새 탭 감지 + 전환: target=_blank 등으로 열린 새 탭을 감지하고 전환
+    const checkAndSwitchToNewTab = useCallback(async (): Promise<boolean> => {
+        try {
+            const code = `async (page) => {
+                const context = page.context();
+                const pages = context.pages();
+                if (pages.length > 1) {
+                    const newPage = pages[pages.length - 1];
+                    await newPage.bringToFront();
+                    return JSON.stringify({ switched: true, url: newPage.url(), tabCount: pages.length });
+                }
+                return JSON.stringify({ switched: false, tabCount: pages.length });
+            }`;
+            const result = await browserManager.runCode(code);
+            if (result.success && result.data) {
+                const dataStr = typeof result.data === 'string' ? result.data : '';
+                // runCode 결과에서 ### Result 이후 JSON 추출
+                const jsonMatch = dataStr.match(/\{[^}]+\}/);
+                if (jsonMatch) {
+                    const parsed = JSON.parse(jsonMatch[0]);
+                    if (parsed.switched) {
+                        console.log(`[TauriMCPRecording] Switched to new tab: ${parsed.url} (${parsed.tabCount} tabs)`);
+                        lastUrlRef.current = parsed.url;
+                        setCurrentUrl(parsed.url);
+                        // 새 탭에 캡처 스크립트 주입
+                        await injectCaptureScript();
+                        return true;
+                    }
+                }
+            }
+        } catch (err) {
+            console.warn('[TauriMCPRecording] Tab check error:', err);
+        }
+        return false;
+    }, [injectCaptureScript]);
+
     // 연속 폴링 루프: 단일 evaluate로 이벤트+URL 수집 → 완료 즉시 다음 호출
     const startPolling = useCallback(() => {
         stopPolling();
@@ -527,7 +563,9 @@ export function useTauriMCPRecording(
 
         const loop = async () => {
             let consecutiveErrors = 0;
-            const MAX_CONSECUTIVE_ERRORS = 15; // 약 15초 이상 연속 에러 시 중지
+            let emptyPolls = 0; // 연속 빈 결과 카운터 (새 탭 감지용)
+            const MAX_CONSECUTIVE_ERRORS = 15;
+            const EMPTY_POLLS_BEFORE_TAB_CHECK = 10; // ~1초간 빈 결과 시 탭 체크
 
             while (active) {
                 if (isPausedRef.current) {
@@ -563,7 +601,23 @@ export function useTauriMCPRecording(
 
                     // 성공 시 에러 카운터 리셋
                     consecutiveErrors = 0;
-                    const { url } = result;
+
+                    const { count, url } = result;
+
+                    // 빈 결과 카운터 — 새 탭 감지용
+                    if (count === 0) {
+                        emptyPolls++;
+                        if (emptyPolls === EMPTY_POLLS_BEFORE_TAB_CHECK) {
+                            console.log('[TauriMCPRecording] No actions for a while, checking for new tabs...');
+                            const switched = await checkAndSwitchToNewTab();
+                            if (switched) {
+                                emptyPolls = 0;
+                                continue;
+                            }
+                        }
+                    } else {
+                        emptyPolls = 0;
+                    }
 
                     // URL 변경 감지 → 재주입
                     if (url) {
@@ -595,7 +649,7 @@ export function useTauriMCPRecording(
 
         // stopPolling에서 사용할 cleanup
         pollingRef.current = { cancel: () => { active = false; } } as any;
-    }, [stopPolling, collectActions, injectCaptureScript]);
+    }, [stopPolling, collectActions, injectCaptureScript, checkAndSwitchToNewTab]);
 
     // cleanup on unmount
     useEffect(() => {
