@@ -219,8 +219,11 @@ class BrowserManager {
      * 클릭
      */
     async click(selector: string): Promise<MCPToolResult> {
-        // CSS selector로 클릭
-        return this.callTool('browser_click', { element: selector });
+        // browser_click은 ref(접근성 트리 참조)가 필요하므로 CSS selector에는 run_code 사용
+        const code = `async (page) => {
+            await page.click('${selector.replace(/'/g, "\\'")}');
+        }`;
+        return this.callTool('browser_run_code', { code });
     }
 
     /**
@@ -321,9 +324,21 @@ class BrowserManager {
 
     /**
      * Playwright 코드 직접 실행
+     * evaluate()와 동일하게 ### Result 메타데이터 제거
      */
     async runCode(code: string): Promise<MCPToolResult> {
-        return this.callTool('browser_run_code', { code });
+        const result = await this.callTool('browser_run_code', { code });
+        if (result.success && typeof result.data === 'string') {
+            let cleaned = result.data.replace(/^###\s*Result\s*\n?/, '');
+            const nextSection = cleaned.indexOf('\n###');
+            if (nextSection !== -1) {
+                cleaned = cleaned.substring(0, nextSection);
+            }
+            cleaned = cleaned.trim();
+            try { cleaned = JSON.parse(cleaned); } catch {}
+            result.data = cleaned;
+        }
+        return result;
     }
 
     private notifyListeners(state: BrowserState): void {
