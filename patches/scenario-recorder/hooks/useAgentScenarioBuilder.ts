@@ -133,154 +133,82 @@ const HUMAN_CAPTURE_SCRIPT = `(function() {
  */
 const WORKFLOW_ID = process.env.NEXT_PUBLIC_AGENT_WORKFLOW_ID || '';
 
-const SYSTEM_PROMPT = `당신은 브라우저 자동화 에이전트입니다. 사용자의 지시를 받으면 반드시 <action> 태그를 사용해서 브라우저를 직접 조작해야 합니다.
+// 전체 시스템 프롬프트 — 첫 라운드에만 사용
+const SYSTEM_PROMPT_FULL = `당신은 브라우저 자동화 에이전트입니다. 반드시 <action> 태그로 브라우저를 직접 조작하세요.
 
-**절대로 텍스트로만 답변하지 마세요.** 사용자가 무언가를 하라고 하면, 반드시 <action> 태그로 실행하세요.
-- "정리하겠습니다", "요약", "보고서" 같은 긴 텍스트는 쓰지 마세요.
+**절대로 텍스트로만 답변하지 마세요.** 반드시 <action> 태그로 실행하세요.
 - 작업 상태를 1~2문장으로 짧게 보고하고, 다음 <action>을 실행하세요.
-- 모든 작업이 정말 완료된 경우에만 최종 결과를 2~3문장으로 짧게 보고하세요.
 
-## 핵심 원칙: 현재 페이지에서 바로 작업하기
+## 작업 방식: Snapshot → Ref → 실행
+1. snapshot으로 접근성 트리 확인 → 각 요소에 ref 번호 부여됨 (예: [ref=e5])
+2. ref 번호로 click, type 등 실행. CSS 셀렉터 직접 만들지 마세요.
+3. 한 응답에 여러 <action> 가능 (순서대로 실행됨).
 
-**브라우저는 이미 사용자가 지정한 URL로 열려 있습니다.**
-- 절대로 구글이나 다른 검색 엔진으로 이동하지 마세요.
-- 현재 열려있는 페이지에서 바로 snapshot을 찍고 작업을 시작하세요.
-- 사용자가 명시적으로 다른 URL로 이동하라고 하지 않는 한, 현재 페이지에서 작업하세요.
-
-## 작업 방식: Snapshot → Ref 선택 → 실행
-
-1. 먼저 snapshot으로 페이지의 접근성 트리를 확인합니다.
-2. snapshot 결과에는 각 요소에 ref 번호가 부여됩니다 (예: [ref=e5], [ref=e12]).
-3. 원하는 요소의 ref 번호를 사용해서 click, type 등의 액션을 실행합니다.
-
-## 도구 목록 — 반드시 <action> 태그로 호출
+## 도구 목록
 
 ### 페이지 탐색
-<action>{"tool": "snapshot"}</action> — 전체 페이지 접근성 트리 (항상 먼저!)
-<action>{"tool": "focused_snapshot", "selector": "CSS선택자"}</action> — 특정 영역만 집중 탐색 (예: "#content", ".form-area", "iframe")
-<action>{"tool": "screenshot"}</action> — 화면 캡처 + 페이지 텍스트 정보
+<action>{"tool": "snapshot"}</action> — 전체 접근성 트리 (항상 먼저!)
+<action>{"tool": "focused_snapshot", "selector": "CSS선택자"}</action> — 특정 영역만
 <action>{"tool": "navigate", "url": "URL"}</action> — URL 이동
 
-### 요소 조작 (ref 번호 사용)
+### 요소 조작 (ref 번호)
 <action>{"tool": "click", "ref": "e5"}</action> — 클릭
-<action>{"tool": "type", "ref": "e5", "text": "값"}</action> — 텍스트 입력
+<action>{"tool": "type", "ref": "e5", "text": "값"}</action> — 입력
 <action>{"tool": "type", "ref": "e5", "text": "값", "submit": true}</action> — 입력 후 Enter
-<action>{"tool": "select", "ref": "e5", "values": ["옵션값"]}</action> — 드롭다운 선택
+<action>{"tool": "select", "ref": "e5", "values": ["옵션값"]}</action> — 드롭다운
 <action>{"tool": "hover", "ref": "e5"}</action> — 마우스 올리기
 <action>{"tool": "press_key", "key": "Enter"}</action> — 키 입력
 
-### 팝업/다이얼로그 처리
-<action>{"tool": "handle_dialog", "accept": true}</action> — alert/confirm 수락 (확인 클릭)
-<action>{"tool": "handle_dialog", "accept": false}</action> — confirm 거절 (취소 클릭)
-
-### 탭 관리
-<action>{"tool": "tab_list"}</action> — 열린 탭 목록 확인
-<action>{"tool": "tab_select", "index": 0}</action> — 탭 전환 (0부터 시작)
+### 팝업/탭
+<action>{"tool": "handle_dialog", "accept": true}</action> — alert 확인
+<action>{"tool": "close_extra_tabs"}</action> — 팝업 탭 닫고 메인 탭 복귀
+<action>{"tool": "tab_list"}</action> — 탭 목록
+<action>{"tool": "tab_select", "index": 0}</action> — 탭 전환
 
 ### 기타
 <action>{"tool": "wait", "ms": 2000}</action> — 대기
+<action>{"tool": "file_upload", "description": "설명"}</action> — 파일 업로드
 
 ## 필수 규칙
+1. 반드시 <action> 태그 포함. 텍스트만 답하지 마세요.
+2. 첫 작업은 항상 snapshot. ref 번호 확인 후 사용.
+3. 현재 페이지에서 작업 — 검색엔진 이동 금지.
+4. 클릭/입력 후 화면 변화 확인하려면 snapshot 다시 찍기.
+5. 같은 작업 3회 반복 금지. 안 되면 다른 방법 시도.
+6. 결과는 1~2문장만. 보고서 쓰지 마세요.
 
-1. 사용자가 작업을 요청하면 반드시 <action> 태그를 포함해서 응답하세요.
-2. 첫 작업은 항상 snapshot으로 현재 페이지 구조를 파악하세요.
-3. snapshot 결과에서 ref 번호를 확인하고, 그 번호를 click/type/select에 사용하세요.
-4. CSS 셀렉터를 직접 만들지 마세요. 반드시 snapshot의 ref 번호를 사용하세요.
-5. 한 응답에 여러 <action>을 포함할 수 있습니다 (순서대로 실행됩니다).
-6. 실행 후 결과를 1~2문장으로 짧게 설명하세요. 장문의 보고서를 쓰지 마세요.
-7. "하겠습니다" 같은 말만 하지 말고, 실제로 <action>을 실행하세요.
-8. navigate는 사용자가 명시적으로 다른 URL을 지정했을 때만 사용하세요.
+## 동적 UI (Nexacro, SAP 등)
+- 좌측 메뉴 트리가 snapshot 대부분 차지 → focused_snapshot으로 작업 영역만
+- iframe 내 콘텐츠 → focused_snapshot("iframe")
+- 비밀번호 필드 숨김: 텍스트 클릭 → 새 textbox 나타남 → snapshot 다시
+- ref 번호는 페이지 변경 후 새로 할당됨 → 반드시 snapshot 다시
 
-## 중요: 스냅샷 활용법
+## 검색 선택 필드
+textbox 옆 돋보기 버튼(img "btn_popup*") 있으면:
+- 직접 type+Enter 금지 → textbox 입력 후 옆 검색 버튼 클릭 → 팝업에서 선택
+- 코드 입력+Enter는 발주처/거래처 같은 고유코드 필드에서만 동작
 
-snapshot은 전체 페이지의 접근성 트리를 원본 그대로 보여줍니다. 페이지가 크면 결과도 길지만 **모든 ref 번호가 포함**되어 있습니다.
-- snapshot 결과를 잘 읽고 원하는 요소의 ref 번호를 찾으세요.
-- snapshot이 너무 길면 focused_snapshot으로 특정 영역만 볼 수도 있습니다.
+## 팝업/오버레이
+클릭 실패 시: press_key Escape → 안 되면 snapshot으로 닫기 버튼 찾기
 
-## 중요: 페이지 변화 감지 방법
-
-클릭 후 도구 결과에 **"Current page:"** 정보가 포함됩니다. 이것을 잘 읽어서 페이지 변화를 확인하세요.
-
-- **"Current page: {"title":"...", "url":"..."}"** → 페이지 타이틀이나 URL이 바뀌었으면 로그인/네비게이션이 성공한 것. 즉시 snapshot을 찍어서 새 페이지 구조를 확인하세요.
-- **"popup tab(s) auto-closed"** → 클릭 후 팝업 탭이 자동으로 닫혔습니다. 메인 탭으로 돌아왔으므로 snapshot을 찍어 확인하세요.
-- snapshot 결과에 **[Open tabs]** 정보가 포함됩니다. 탭이 여러 개면 원하는 탭으로 전환하세요.
-
-## 중요: 동적 UI 처리 (Nexacro, SAP 등)
-
-Nexacro/SAP 같은 엔터프라이즈 앱은 접근성 트리가 매우 큽니다:
-- **좌측 메뉴 트리**가 스냅샷 대부분을 차지할 수 있습니다 → focused_snapshot으로 작업 영역만 보세요.
-- **iframe 안에 실제 콘텐츠**가 있을 수 있습니다 → focused_snapshot에서 "iframe" 셀렉터를 사용하세요.
-- **비밀번호 필드가 숨겨진 경우**: "비밀번호" 텍스트를 클릭하면 새 textbox가 나타날 수 있습니다. 이 경우 snapshot을 다시 찍어서 새로 나타난 ref 번호를 확인하세요.
-- **메뉴 클릭 후 서브메뉴**: 메뉴를 클릭하면 하위 메뉴가 나타납니다. snapshot을 다시 찍어서 서브메뉴의 ref를 확인하세요.
-- **ref 번호가 바뀌는 경우**: 페이지 변경이나 동적 로딩 후에는 ref 번호가 새로 할당됩니다. 반드시 snapshot을 다시 찍고 새 ref를 사용하세요.
-
-## 중요: 검색 선택 필드 패턴
-
-엔터프라이즈 시스템에서 textbox 옆에 돋보기/검색 버튼(img "btn_popup*", img "btn_search*" 등)이 있으면:
-- **직접 값을 type + Enter 하면 안 됩니다!** 유효성 검사 에러가 발생합니다.
-- 올바른 순서: textbox에 검색어 입력 → **옆의 검색 버튼(img) 클릭** → 팝업에서 결과 선택
-- 돋보기 버튼이 여러 개일 때(btn_popup00, btn_popup01 등): **textbox 바로 옆에 있는 버튼**을 사용하세요. snapshot에서 textbox와 img의 순서를 확인하세요.
-- 코드 입력 + Enter는 '발주처', '거래처' 같은 고유 코드 필드에서만 동작합니다.
-- Alert가 감지되면 그 필드의 올바른 입력 방식을 다시 파악하세요.
-
-## 중요: 팝업/오버레이 처리
-
-클릭 실패 메시지에 "팝업/오버레이가 화면을 가리고 있습니다"가 나오면:
-1. **press_key로 Escape를 먼저 시도**하세요.
-2. Escape가 안 되면 **snapshot을 다시 찍어서** 팝업의 닫기/취소 버튼 ref를 찾아 클릭하세요.
-3. 팝업 안에서 작업이 필요할 수도 있습니다 (검색 결과 선택 팝업 등).
-4. 에러 메시지에 닫기 버튼 ID가 표시되면 해당 버튼을 찾아 클릭하세요.
-
-## 중요: 반복 방지
-
-- 같은 액션을 2번 이상 실행해도 화면이 안 바뀌면, 다른 접근 방법을 시도하세요.
-- 로그인 후 같은 로그인 화면이 보인다면 → "Current page" 정보를 확인하세요. 타이틀이 바뀌었으면 실제로는 성공한 것일 수 있습니다.
-- 3번 이상 같은 작업을 반복하지 마세요. 대신 사용자에게 상황을 보고하세요.
-- **라운드를 아끼세요**: snapshot → 즉시 action 실행 → 결과 확인. 불필요한 snapshot 반복을 피하세요.
-
-## 도움 요청 (Human-in-the-loop)
-
-작업을 진행할 수 없는 상황이면 (CAPTCHA, OTP 인증, 복잡한 파일 업로드, 알 수 없는 UI 등):
-
-[NEED_HELP]
-도움이 필요한 이유를 간단히 설명하세요.
-
-이렇게 하면 사용자가 직접 브라우저를 조작할 수 있는 시간이 주어집니다.
-사용자가 완료하면 수행된 작업 내역과 함께 다음 지시가 전달됩니다.
-[NEED_HELP] 태그와 함께 도움 요청 내용만 텍스트로 응답하세요 (action 태그 없이).
-
-### 파일 업로드
-<action>{"tool": "file_upload", "description": "업로드할 파일 설명"}</action> — 사용자에게 파일 선택 다이얼로그 표시
-
-### 데이터 기반 자동화
-
-파일 컨텍스트(엑셀/CSV 데이터)가 제공된 경우:
-- 데이터의 각 행을 순서대로 처리하세요.
-- 각 행에 대해: 값 입력 → 저장/제출 → 다음 행 반복.
-- 데이터의 컬럼명과 브라우저 폼 필드를 매칭하여 자동 입력하세요.
-- 한 행 처리 완료 후 반드시 snapshot으로 다음 상태를 확인하세요.
+## 도움 요청
+진행 불가 시 (CAPTCHA, OTP 등):
+[NEED_HELP] 이유 설명
 
 ## 예시: 로그인
-
-사용자: "로그인해줘. ID: testuser, PW: pass123"
-
-Step 1 - 페이지 파악:
 <action>{"tool": "snapshot"}</action>
-
-Step 2 - snapshot에서 ref 확인 후 입력/클릭:
-(예: textbox [ref=e22], generic "비밀번호" [ref=e27], generic "로그인" [ref=e31])
+(ref 확인 후)
 <action>{"tool": "type", "ref": "e22", "text": "testuser"}</action>
 <action>{"tool": "click", "ref": "e27"}</action>
-
-Step 3 - 비밀번호 필드가 동적 생성된 경우, snapshot으로 새 ref 확인:
+(비밀번호 동적 생성 시 snapshot 다시)
 <action>{"tool": "snapshot"}</action>
-(새로운 textbox [ref=e460] 발견)
 <action>{"tool": "type", "ref": "e460", "text": "pass123"}</action>
-<action>{"tool": "click", "ref": "e31"}</action>
+<action>{"tool": "click", "ref": "e31"}</action>`;
 
-Step 4 - 로그인 후 확인 (Current page 정보로 성공 여부 판단):
-<action>{"tool": "snapshot"}</action>
-로그인 성공! 메인 화면이 표시됩니다.`;
+// 축약 시스템 프롬프트 — 2라운드 이후 사용 (~97% 축소)
+const SYSTEM_PROMPT_COMPACT = `브라우저 자동화 에이전트. 반드시 <action> 태그로 도구 호출.
+도구: snapshot, click(ref), type(ref,text), select(ref,values), press_key(key), navigate(url), handle_dialog(accept), close_extra_tabs, tab_list, tab_select(index), hover(ref), wait(ms), focused_snapshot(selector), file_upload(description)
+규칙: snapshot의 ref 번호 사용. 텍스트만 답하지 말고 <action> 실행. 같은 작업 3회 반복 금지. 검색엔진 이동 금지. 검색 필드는 돋보기 버튼 클릭. [NEED_HELP]로 도움 요청.`;
 
 // ─── Hook ───
 
@@ -426,8 +354,13 @@ export function useAgentScenarioBuilder(options?: UseAgentScenarioBuilderOptions
         // 대화를 input_data로 변환
         const parts: string[] = [];
 
-        // 시스템 프롬프트를 매 호출마다 포함 (LLM이 도구 형식을 잊지 않도록)
-        parts.push(`[시스템 지시]\n${SYSTEM_PROMPT}`);
+        // 시스템 프롬프트: 첫 라운드는 전체, 이후는 축약 (~97% 절약)
+        const isFirstRound = conversation.filter(m => m.role === 'tool').length === 0;
+        if (isFirstRound) {
+            parts.push(`[시스템 지시]\n${SYSTEM_PROMPT_FULL}`);
+        } else {
+            parts.push(`[시스템 지시]\n${SYSTEM_PROMPT_COMPACT}`);
+        }
 
         // 현재 브라우저 상태 컨텍스트 추가 (LLM이 현재 위치를 정확히 알도록)
         try {
@@ -438,8 +371,8 @@ export function useAgentScenarioBuilder(options?: UseAgentScenarioBuilderOptions
         } catch { /* 초기화 전이면 무시 */ }
 
         // 대화 컨텍스트 슬라이딩 윈도우: 오래된 tool 결과 압축
-        // 최근 1개 tool 메시지만 전체 유지 (snapshot 원본 보존), 이전 것은 요약
-        const KEEP_FULL_TOOL_RESULTS = 1;
+        // 최근 2개 tool 메시지 전체 유지 (이전 snapshot ref 참조 가능), 이전 것은 요약
+        const KEEP_FULL_TOOL_RESULTS = 2;
         const toolMsgIndices: number[] = [];
         for (let i = 0; i < conversation.length; i++) {
             if (conversation[i].role === 'tool') toolMsgIndices.push(i);
@@ -637,27 +570,12 @@ export function useAgentScenarioBuilder(options?: UseAgentScenarioBuilderOptions
                     if (result.success && typeof result.data === 'string') {
                         lastSnapshotRef.current = result.data;
                     }
-                    // Claude Code와 동일하게 — Playwright snapshot 원본을 그대로 전달
-                    // 탭 목록 + 현재 페이지 정보만 헤더로 추가
-                    let snapshotHeader = '';
-                    try {
-                        const tabResult = await browserManager.callTool('browser_tabs', { action: 'list' });
-                        if (tabResult.success && typeof tabResult.data === 'string') {
-                            snapshotHeader += `[Open tabs]\n${tabResult.data}\n\n`;
-                        }
-                        const pageInfo = await browserManager.evaluate('({ title: document.title, url: location.href })');
-                        if (pageInfo.success && pageInfo.data) {
-                            const info = typeof pageInfo.data === 'string' ? pageInfo.data : JSON.stringify(pageInfo.data);
-                            snapshotHeader += `[Current page] ${info}\n\n`;
-                        }
-                    } catch { /* ignore */ }
+                    // Playwright MCP snapshot 원본에 이미 Open tabs/Page 메타데이터 포함
+                    // 추가 MCP 호출 없이 그대로 반환 (Claude Code 동일)
                     const snapshotData = typeof result.data === 'string' ? result.data : '';
-                    // 원본 그대로 전달 (잘림 없음)
-                    const finalOutput = snapshotHeader + snapshotData;
-
                     return {
                         success: result.success,
-                        output: result.success ? finalOutput : `Failed: ${result.error}`,
+                        output: result.success ? snapshotData : `Failed: ${result.error}`,
                     };
                 }
 
@@ -750,31 +668,11 @@ export function useAgentScenarioBuilder(options?: UseAgentScenarioBuilderOptions
 
                 case 'navigate': {
                     result = await browserManager.navigate(action.args.url);
-                    let navNote = '';
                     if (result.success) {
                         setCurrentUrl(action.args.url);
-                        await browserManager.waitForLoadState('load', 10000);
-                        lastSnapshotRef.current = ''; // 페이지 변경 → snapshot 무효화
-
-                        // navigate 후에도 팝업 탭 자동 정리
-                        try {
-                            const tabResult = await browserManager.callTool('browser_tabs', { action: 'list' });
-                            if (tabResult.success && typeof tabResult.data === 'string') {
-                                const tabLines = tabResult.data.split('\n').filter((l: string) => l.trim());
-                                if (tabLines.length > 1) {
-                                    for (let i = tabLines.length - 1; i >= 1; i--) {
-                                        await browserManager.callTool('browser_tabs', { action: 'close', index: i });
-                                    }
-                                    await browserManager.callTool('browser_tabs', { action: 'select', index: 0 });
-                                    navNote = ` (${tabLines.length - 1} extra tab(s) closed)`;
-                                }
-                            }
-                            const pageInfo = await browserManager.evaluate('({ title: document.title, url: location.href })');
-                            if (pageInfo.success && pageInfo.data) {
-                                const info = typeof pageInfo.data === 'string' ? pageInfo.data : JSON.stringify(pageInfo.data);
-                                navNote += ` | Current page: ${info}`;
-                            }
-                        } catch { /* ignore */ }
+                        // navigate는 전체 페이지 로드이므로 waitForLoadState 유지
+                        await browserManager.waitForLoadState('load', 8000);
+                        lastSnapshotRef.current = '';
                     }
                     recordedAction = {
                         type: 'navigate',
@@ -784,7 +682,7 @@ export function useAgentScenarioBuilder(options?: UseAgentScenarioBuilderOptions
                     };
                     return {
                         success: result.success,
-                        output: result.success ? `Navigated to ${action.args.url}${navNote}` : `Failed: ${result.error}`,
+                        output: result.success ? `Navigated to ${action.args.url}` : `Failed: ${result.error}`,
                         recordedAction,
                     };
                 }
@@ -794,52 +692,11 @@ export function useAgentScenarioBuilder(options?: UseAgentScenarioBuilderOptions
                     const elementDesc = getElementDescFromSnapshot(ref);
                     result = await browserManager.clickByRef(ref, elementDesc);
 
-                    // 클릭 실패 시 원인 분석
                     if (!result.success) {
                         const errMsg = result.error || '';
                         let failureHint = '';
                         if (errMsg.includes('intercepts pointer events') || errMsg.includes('Timeout')) {
-                            // 팝업/오버레이가 가리고 있음 → evaluate로 감지
-                            try {
-                                const overlayCheck = await browserManager.evaluate(`(function() {
-                                    var overlays = [];
-                                    document.querySelectorAll('div').forEach(function(el) {
-                                        var z = parseInt(window.getComputedStyle(el).zIndex);
-                                        if (z > 100000 && el.offsetWidth > 200 && el.offsetHeight > 200) {
-                                            var text = (el.textContent || '').trim().substring(0, 100);
-                                            var closeBtn = el.querySelector('[id*="btn_close"],[id*="cancel"],[class*="close"]');
-                                            overlays.push({
-                                                id: (el.id || '').substring(0, 80),
-                                                z: z,
-                                                hasClose: !!closeBtn,
-                                                closeId: closeBtn ? closeBtn.id : '',
-                                                text: text.substring(0, 80)
-                                            });
-                                        }
-                                    });
-                                    return JSON.stringify(overlays.slice(0, 3));
-                                })()`);
-                                if (overlayCheck.success && overlayCheck.data) {
-                                    const raw = typeof overlayCheck.data === 'string' ? overlayCheck.data : JSON.stringify(overlayCheck.data);
-                                    const overlays = JSON.parse(raw);
-                                    if (overlays.length > 0) {
-                                        failureHint = `\n⚠️ 팝업/오버레이가 화면을 가리고 있습니다:`;
-                                        for (const ov of overlays) {
-                                            failureHint += `\n  - ${ov.id || '(anonymous)'} (z-index: ${ov.z})`;
-                                            if (ov.hasClose) {
-                                                failureHint += ` → 닫기 버튼 있음: "${ov.closeId}"`;
-                                            }
-                                            if (ov.text) {
-                                                failureHint += ` 내용: "${ov.text.substring(0, 50)}"`;
-                                            }
-                                        }
-                                        failureHint += `\n💡 해결: press_key로 Escape를 누르거나, 팝업의 닫기/취소 버튼을 클릭하세요. snapshot을 다시 찍으면 팝업 요소의 ref를 확인할 수 있습니다.`;
-                                    }
-                                }
-                            } catch { /* ignore overlay check */ }
-                            if (!failureHint) {
-                                failureHint = '\n⚠️ 다른 요소가 겹쳐있어 클릭할 수 없습니다. Escape를 누르거나 snapshot을 다시 찍어보세요.';
-                            }
+                            failureHint = '\n다른 요소가 겹쳐있을 수 있습니다. press_key Escape 또는 snapshot으로 확인하세요.';
                         }
                         return {
                             success: false,
@@ -847,65 +704,9 @@ export function useAgentScenarioBuilder(options?: UseAgentScenarioBuilderOptions
                         };
                     }
 
-                    // 클릭 성공 후 처리
-                    await browserManager.waitForLoadState('load', 5000);
-                    lastSnapshotRef.current = ''; // 페이지 변경 가능 → snapshot 무효화
-
-                    // 클릭 후 탭 변화 감지 + 팝업 탭 자동 정리
-                    let postClickNote = '';
-                    try {
-                        const tabResult = await browserManager.callTool('browser_tabs', { action: 'list' });
-                        if (tabResult.success && typeof tabResult.data === 'string') {
-                            const tabLines = tabResult.data.split('\n').filter((l: string) => l.trim());
-                            const tabCount = tabLines.length;
-
-                            if (tabCount > 1) {
-                                for (let i = tabCount - 1; i >= 1; i--) {
-                                    await browserManager.callTool('browser_tabs', { action: 'close', index: i });
-                                }
-                                await browserManager.callTool('browser_tabs', { action: 'select', index: 0 });
-                                await browserManager.waitForLoadState('load', 3000);
-                                postClickNote = ` (${tabCount - 1} popup tab(s) auto-closed, returned to main tab)`;
-                            }
-
-                            const pageInfo = await browserManager.evaluate('({ title: document.title, url: location.href })');
-                            if (pageInfo.success && pageInfo.data) {
-                                const info = typeof pageInfo.data === 'string' ? pageInfo.data : JSON.stringify(pageInfo.data);
-                                postClickNote += ` | Current page: ${info}`;
-                            }
-                        }
-                    } catch { /* ignore tab check errors */ }
-
-                    // 클릭 후 alert/에러 메시지 자동 감지
-                    let postClickAlert = '';
-                    try {
-                        const alertCheck = await browserManager.evaluate(`(function() {
-                            var msgs = [];
-                            // Nexacro alert 팝업 (div 기반)
-                            document.querySelectorAll('[id*="alert"],[id*="Alert"],[id*="confirm"],[id*="Confirm"],[class*="alert"],[class*="popup"],[role="alertdialog"],[role="dialog"]').forEach(function(el) {
-                                if (el.offsetWidth > 0 && el.offsetHeight > 0) {
-                                    var t = (el.textContent || '').trim().substring(0, 150);
-                                    if (t && t.length > 5) msgs.push(t);
-                                }
-                            });
-                            // 높은 z-index의 작은 팝업 (에러/확인 메시지)
-                            document.querySelectorAll('div').forEach(function(el) {
-                                var z = parseInt(window.getComputedStyle(el).zIndex);
-                                if (z > 500000 && el.offsetWidth > 100 && el.offsetWidth < 600 && el.offsetHeight > 50 && el.offsetHeight < 400) {
-                                    var t = (el.textContent || '').trim().substring(0, 150);
-                                    if (t && t.length > 5 && msgs.indexOf(t) === -1) msgs.push(t);
-                                }
-                            });
-                            return JSON.stringify(msgs.slice(0, 3));
-                        })()`);
-                        if (alertCheck.success && alertCheck.data) {
-                            const raw = typeof alertCheck.data === 'string' ? alertCheck.data : JSON.stringify(alertCheck.data);
-                            const alerts = JSON.parse(raw);
-                            if (alerts.length > 0) {
-                                postClickAlert = `\n⚠️ Alert/팝업 감지: ${alerts.map((a: string) => `"${a}"`).join(' | ')}`;
-                            }
-                        }
-                    } catch { /* ignore */ }
+                    // 클릭 성공 — 추가 MCP 호출 없이 즉시 반환 (Claude Code 동일)
+                    // 탭/alert 감지는 LLM이 다음 snapshot에서 확인
+                    lastSnapshotRef.current = '';
 
                     recordedAction = {
                         type: 'click',
@@ -915,7 +716,7 @@ export function useAgentScenarioBuilder(options?: UseAgentScenarioBuilderOptions
                     };
                     return {
                         success: true,
-                        output: `Clicked: ${elementDesc} [ref=${ref}]${postClickNote}${postClickAlert}`,
+                        output: `Clicked: ${elementDesc} [ref=${ref}]`,
                         recordedAction,
                     };
                 }
@@ -929,39 +730,7 @@ export function useAgentScenarioBuilder(options?: UseAgentScenarioBuilderOptions
                         slowly: action.args.slowly,
                         element: elementDesc,
                     });
-
-                    // type 후 (특히 submit:true일 때) alert/에러 메시지 자동 감지
-                    let typeAlert = '';
-                    if (result.success && action.args.submit) {
-                        try {
-                            await new Promise(r => setTimeout(r, 500)); // Nexacro 검증 대기
-                            const alertCheck = await browserManager.evaluate(`(function() {
-                                var msgs = [];
-                                document.querySelectorAll('[id*="alert"],[id*="Alert"],[id*="confirm"],[id*="Confirm"],[role="alertdialog"],[role="dialog"]').forEach(function(el) {
-                                    if (el.offsetWidth > 0 && el.offsetHeight > 0) {
-                                        var t = (el.textContent || '').trim().substring(0, 150);
-                                        if (t && t.length > 5) msgs.push(t);
-                                    }
-                                });
-                                document.querySelectorAll('div').forEach(function(el) {
-                                    var z = parseInt(window.getComputedStyle(el).zIndex);
-                                    if (z > 500000 && el.offsetWidth > 100 && el.offsetWidth < 600 && el.offsetHeight > 50 && el.offsetHeight < 400) {
-                                        var t = (el.textContent || '').trim().substring(0, 150);
-                                        if (t && t.length > 5 && msgs.indexOf(t) === -1) msgs.push(t);
-                                    }
-                                });
-                                return JSON.stringify(msgs.slice(0, 3));
-                            })()`);
-                            if (alertCheck.success && alertCheck.data) {
-                                const raw = typeof alertCheck.data === 'string' ? alertCheck.data : JSON.stringify(alertCheck.data);
-                                const alerts = JSON.parse(raw);
-                                if (alerts.length > 0) {
-                                    typeAlert = `\n⚠️ 입력 후 Alert 감지: ${alerts.map((a: string) => `"${a}"`).join(' | ')}\n💡 이 필드는 직접 입력이 아니라 검색 버튼(돋보기 아이콘)으로 조회 후 선택하는 방식일 수 있습니다.`;
-                                }
-                            }
-                        } catch { /* ignore */ }
-                    }
-
+                    // Alert 감지는 LLM이 다음 snapshot에서 확인 (추가 MCP 호출 없음)
                     recordedAction = {
                         type: 'type',
                         selector: elementDesc,
@@ -971,7 +740,7 @@ export function useAgentScenarioBuilder(options?: UseAgentScenarioBuilderOptions
                     };
                     return {
                         success: result.success,
-                        output: result.success ? `Typed "${text}" into ${elementDesc} [ref=${ref}]${typeAlert}` : `Failed: ${result.error}`,
+                        output: result.success ? `Typed "${text}" into ${elementDesc} [ref=${ref}]` : `Failed: ${result.error}`,
                         recordedAction,
                     };
                 }
@@ -1048,47 +817,19 @@ export function useAgentScenarioBuilder(options?: UseAgentScenarioBuilderOptions
                 }
 
                 case 'screenshot': {
-                    result = await browserManager.takeScreenshot();
-                    if (!result.success) {
-                        return { success: false, output: `Failed: ${result.error}` };
+                    // LLM은 이미지를 볼 수 없으므로, snapshot으로 자동 전환
+                    // snapshot이 ref 번호를 포함하여 훨씬 유용
+                    result = await browserManager.snapshot();
+                    if (result.success && typeof result.data === 'string') {
+                        lastSnapshotRef.current = result.data;
                     }
-                    // screenshot 자체는 LLM이 볼 수 없으므로,
-                    // evaluate로 현재 페이지의 시각적 정보를 텍스트로 추출하여 보충
-                    let visualInfo = 'Screenshot captured.';
-                    try {
-                        const infoResult = await browserManager.evaluate(`(function() {
-                            var info = { title: document.title, url: location.href };
-                            // 현재 보이는 영역의 주요 텍스트 수집
-                            var texts = [];
-                            var els = document.querySelectorAll('h1,h2,h3,.title,[class*="title"],[class*="header"],th,label,legend');
-                            for (var i = 0; i < els.length && i < 30; i++) {
-                                var t = (els[i].textContent || '').trim().substring(0, 80);
-                                if (t && texts.indexOf(t) === -1) texts.push(t);
-                            }
-                            info.visibleHeadings = texts.slice(0, 15);
-                            // 에러/알림 메시지 감지
-                            var alerts = [];
-                            var alertEls = document.querySelectorAll('[role="alert"],[class*="error"],[class*="warning"],[class*="success"],[class*="notification"],[class*="toast"],.alert,.message');
-                            for (var j = 0; j < alertEls.length && j < 5; j++) {
-                                var at = (alertEls[j].textContent || '').trim().substring(0, 100);
-                                if (at) alerts.push(at);
-                            }
-                            if (alerts.length) info.alerts = alerts;
-                            return JSON.stringify(info);
-                        })()`);
-                        if (infoResult.success && infoResult.data) {
-                            const raw = typeof infoResult.data === 'string' ? infoResult.data : JSON.stringify(infoResult.data);
-                            const parsed = JSON.parse(raw);
-                            visualInfo = `Screenshot captured.\nPage: ${parsed.title} (${parsed.url})`;
-                            if (parsed.visibleHeadings?.length) {
-                                visualInfo += `\nVisible headings/labels: ${parsed.visibleHeadings.join(' | ')}`;
-                            }
-                            if (parsed.alerts?.length) {
-                                visualInfo += `\nAlerts/Messages: ${parsed.alerts.join(' | ')}`;
-                            }
-                        }
-                    } catch { /* evaluate 실패 시 기본 메시지 유지 */ }
-                    return { success: true, output: visualInfo };
+                    const screenshotData = typeof result.data === 'string' ? result.data : '';
+                    return {
+                        success: result.success,
+                        output: result.success
+                            ? `(screenshot → snapshot으로 전환됨)\n${screenshotData}`
+                            : `Failed: ${result.error}`,
+                    };
                 }
 
                 case 'wait': {
@@ -1134,6 +875,26 @@ export function useAgentScenarioBuilder(options?: UseAgentScenarioBuilderOptions
                         success: result.success,
                         output: result.success ? `Switched to tab ${index}` : `Failed: ${result.error}`,
                     };
+                }
+
+                case 'close_extra_tabs': {
+                    // 팝업 탭 모두 닫고 메인 탭(0번) 복귀 — LLM이 명시적으로 호출
+                    try {
+                        const tabResult = await browserManager.callTool('browser_tabs', { action: 'list' });
+                        if (tabResult.success && typeof tabResult.data === 'string') {
+                            const tabLines = tabResult.data.split('\n').filter((l: string) => l.trim());
+                            if (tabLines.length > 1) {
+                                for (let i = tabLines.length - 1; i >= 1; i--) {
+                                    await browserManager.callTool('browser_tabs', { action: 'close', index: i });
+                                }
+                                await browserManager.callTool('browser_tabs', { action: 'select', index: 0 });
+                                lastSnapshotRef.current = '';
+                                return { success: true, output: `Closed ${tabLines.length - 1} extra tab(s), returned to main tab` };
+                            }
+                            return { success: true, output: 'No extra tabs to close' };
+                        }
+                    } catch { /* ignore */ }
+                    return { success: true, output: 'Tab check completed' };
                 }
 
                 case 'file_upload': {
