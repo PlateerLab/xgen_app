@@ -183,6 +183,18 @@ else
     echo "  [✗] scenario-recorder/page.tsx (파일 없음)"
 fi
 
+# 9b. Scenario Recorder SCSS 패치 (배너, 하이라이트 스타일 추가)
+SR_SCSS_PATCH="$PATCHES_DIR/scenario-recorder/ScenarioRecorder.patch.scss"
+SR_SCSS_DST="$FRONTEND_DIR/src/app/scenario-recorder/ScenarioRecorder.module.scss"
+if [ -f "$SR_SCSS_PATCH" ] && [ -f "$SR_SCSS_DST" ]; then
+    if ! grep -q "Tauri MCP Patches" "$SR_SCSS_DST"; then
+        echo "  [✓] ScenarioRecorder.module.scss (patch appended)"
+        cat "$SR_SCSS_PATCH" >> "$SR_SCSS_DST"
+    else
+        echo "  [OK] ScenarioRecorder.module.scss (patch already applied)"
+    fi
+fi
+
 # 10. Agent 도구 생태계 패치 (exec, fs, browser tools + Agent Chat UI)
 echo "[PATCH] Agent Tool Ecosystem 파일 복사"
 for PATCH_FILE in \

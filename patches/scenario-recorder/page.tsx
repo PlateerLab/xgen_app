@@ -95,6 +95,23 @@ const ScenarioRecorderPage: React.FC = () => {
         setIsTauriEnv(isTauri());
     }, []);
 
+    // Stop 안내 배너
+    const [showStopBanner, setShowStopBanner] = useState(false);
+
+    // 녹화 경과 시간 (초)
+    const [elapsedSeconds, setElapsedSeconds] = useState(0);
+
+    // 녹화 타이머
+    useEffect(() => {
+        if (!tauriRecordingStartTime || !isTauriMCPRecording) {
+            return;
+        }
+        const timer = setInterval(() => {
+            setElapsedSeconds(Math.floor((Date.now() - tauriRecordingStartTime) / 1000));
+        }, 1000);
+        return () => clearInterval(timer);
+    }, [tauriRecordingStartTime, isTauriMCPRecording]);
+
     // Refs
     const pollingRef = useRef<NodeJS.Timeout | null>(null);
     const actionIdCounter = useRef<number>(0);
@@ -174,6 +191,9 @@ const ScenarioRecorderPage: React.FC = () => {
         isOpen: isTauriMCPOpen,
         isRecording: isTauriMCPRecording,
         currentUrl: tauriMCPUrl,
+        actionCount: tauriActionCount,
+        injectionStatus: tauriInjectionStatus,
+        recordingStartTime: tauriRecordingStartTime,
         startRecording: startTauriMCPRecording,
         stopRecording: stopTauriMCPRecording,
         pauseRecording: pauseTauriMCPRecording,
@@ -277,6 +297,8 @@ const ScenarioRecorderPage: React.FC = () => {
             setActions([]);
             setSelectedAction(null);
             actionIdCounter.current = 0;
+            setShowStopBanner(false);
+            setElapsedSeconds(0);
             await startTauriMCPRecording(startUrl);
             return;
         }
@@ -330,6 +352,7 @@ const ScenarioRecorderPage: React.FC = () => {
             await stopTauriMCPRecording();
             setIsRecording(false);
             setIsPaused(false);
+            setShowStopBanner(true);
             return;
         }
 
@@ -680,11 +703,21 @@ const ScenarioRecorderPage: React.FC = () => {
                 <div className={styles.headerLeft}>
                     <h1 className={styles.title}>Scenario Recorder</h1>
                     <span className={styles.subtitle}>
-                        {isRecording
-                            ? isPaused
-                                ? 'Recording Paused'
-                                : 'Recording...'
-                            : 'Ready to Record'}
+                        {recordingMode === 'tauri-mcp' && isTauriMCPOpen
+                            ? tauriInjectionStatus === 'pending' && !isTauriMCPRecording
+                                ? 'Initializing browser...'
+                                : tauriInjectionStatus === 'failed'
+                                    ? 'Browser injection failed'
+                                    : isTauriMCPRecording
+                                        ? `Recording... ${tauriActionCount} actions`
+                                        : showStopBanner
+                                            ? `Stopped — ${actions.length} actions recorded`
+                                            : 'Browser open'
+                            : isRecording
+                                ? isPaused
+                                    ? 'Recording Paused'
+                                    : 'Recording...'
+                                : 'Ready to Record'}
                     </span>
                 </div>
 
@@ -763,8 +796,20 @@ const ScenarioRecorderPage: React.FC = () => {
                     {/* Tauri MCP Status Indicator */}
                     {recordingMode === 'tauri-mcp' && isTauriMCPOpen && (
                         <div className={styles.popupStatus}>
-                            <span className={isTauriMCPRecording ? styles.recordingDot : styles.pausedDot} />
-                            <span>{isTauriMCPRecording ? 'Recording (Local)' : 'Paused'}</span>
+                            <span className={
+                                tauriInjectionStatus === 'failed'
+                                    ? styles.pausedDot
+                                    : isTauriMCPRecording ? styles.recordingDot : styles.pausedDot
+                            } />
+                            <span>
+                                {tauriInjectionStatus === 'pending' && !isTauriMCPRecording
+                                    ? 'Initializing...'
+                                    : tauriInjectionStatus === 'failed'
+                                        ? 'Injection Failed'
+                                        : isTauriMCPRecording
+                                            ? `Recording... ${tauriActionCount} actions (${Math.floor(elapsedSeconds / 60)}:${String(elapsedSeconds % 60).padStart(2, '0')})`
+                                            : 'Stopped'}
+                            </span>
                             {tauriMCPUrl && (
                                 <span className={styles.popupUrl} title={tauriMCPUrl}>
                                     {tauriMCPUrl.length > 40 ? tauriMCPUrl.substring(0, 40) + '...' : tauriMCPUrl}
@@ -842,7 +887,7 @@ const ScenarioRecorderPage: React.FC = () => {
                         Import
                     </button>
                     <button
-                        className={`${styles.controlButton} ${styles.saveButton}`}
+                        className={`${styles.controlButton} ${styles.saveButton} ${showStopBanner ? styles.saveButtonHighlight : ''}`}
                         onClick={() => setShowSaveModal(true)}
                         disabled={actions.length === 0}
                     >
@@ -866,6 +911,35 @@ const ScenarioRecorderPage: React.FC = () => {
                 <div className={styles.errorBanner}>
                     <span>{error}</span>
                     <button onClick={() => setError(null)}>&times;</button>
+                </div>
+            )}
+
+            {/* Stop 안내 배너 */}
+            {showStopBanner && recordingMode === 'tauri-mcp' && !isRecording && actions.length > 0 && (
+                <div className={styles.infoBanner}>
+                    <span>{actions.length} actions recorded. Save your scenario or continue editing.</span>
+                    <div className={styles.infoBannerActions}>
+                        <button
+                            className={styles.infoBannerSave}
+                            onClick={() => { setShowStopBanner(false); setShowSaveModal(true); }}
+                        >
+                            <FiSave /> Save Scenario
+                        </button>
+                        <button
+                            className={styles.infoBannerDismiss}
+                            onClick={() => setShowStopBanner(false)}
+                        >
+                            Continue Editing
+                        </button>
+                        {isTauriMCPOpen && (
+                            <button
+                                className={styles.infoBannerClose}
+                                onClick={() => { setShowStopBanner(false); closeTauriMCPBrowser(); }}
+                            >
+                                Close Browser
+                            </button>
+                        )}
+                    </div>
                 </div>
             )}
 

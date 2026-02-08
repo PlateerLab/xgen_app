@@ -22,11 +22,16 @@ export interface UseTauriMCPRecordingOptions {
     onClose?: () => void;
 }
 
+export type InjectionStatus = 'idle' | 'pending' | 'success' | 'failed';
+
 export interface UseTauriMCPRecordingReturn {
     isOpen: boolean;
     isRecording: boolean;
     currentUrl: string | null;
     screenshot: string | null;
+    actionCount: number;
+    injectionStatus: InjectionStatus;
+    recordingStartTime: number | null;
     startRecording: (url: string) => Promise<void>;
     stopRecording: () => Promise<void>;
     pauseRecording: () => void;
@@ -274,11 +279,15 @@ export function useTauriMCPRecording(
     const [isRecording, setIsRecording] = useState(false);
     const [currentUrl, setCurrentUrl] = useState<string | null>(null);
     const [screenshot, setScreenshot] = useState<string | null>(null);
+    const [actionCount, setActionCount] = useState(0);
+    const [injectionStatus, setInjectionStatus] = useState<InjectionStatus>('idle');
+    const [recordingStartTime, setRecordingStartTime] = useState<number | null>(null);
 
     const pollingRef = useRef<NodeJS.Timeout | null>(null);
     const lastUrlRef = useRef<string | null>(null);
     const isPausedRef = useRef(false);
     const isStoppingRef = useRef(false);
+    const actionCountRef = useRef(0);
 
     // 폴링 정리
     const stopPolling = useCallback(() => {
@@ -320,23 +329,30 @@ export function useTauriMCPRecording(
                 const { events, url } = payload;
 
                 if (events.length > 0) {
-                    // 같은 selector의 연속 input 이벤트를 마지막 값으로 병합
+                    // 연속 중복 이벤트 병합: input(같은 selector) + navigate(연속)
                     const merged: any[] = [];
                     for (const event of events) {
+                        const prev = merged[merged.length - 1];
+                        // 같은 필드의 연속 input → 마지막 값으로 교체
                         if (event.type === 'action' && event.action?.type === 'input') {
-                            const prev = merged[merged.length - 1];
                             if (prev?.type === 'action' && prev.action?.type === 'input'
                                 && prev.action.selector === event.action.selector) {
-                                // 같은 필드의 연속 input → 마지막 값으로 교체
                                 prev.action.value = event.action.value;
                                 prev.action.timestamp = event.action.timestamp;
                                 continue;
                             }
                         }
+                        // 연속 navigate → 마지막 URL로 교체
+                        if (event.type === 'navigate' && prev?.type === 'navigate') {
+                            prev.url = event.url;
+                            continue;
+                        }
                         merged.push(event);
                     }
 
                     console.log(`[TauriMCPRecording] Got ${events.length} events → ${merged.length} after merge`);
+                    actionCountRef.current += merged.length;
+                    setActionCount(actionCountRef.current);
                     for (const event of merged) {
                         if (event.type === 'action' && event.action) {
                             const a = event.action;
@@ -399,6 +415,7 @@ export function useTauriMCPRecording(
     // runCode/browser_run_code는 browser_evaluate와 다른 컨텍스트일 수 있으므로 사용하지 않음
     const injectCaptureScript = useCallback(async (): Promise<boolean> => {
         const expression = `(function() { ${CAPTURE_SCRIPT_BODY} })()`;
+        setInjectionStatus('pending');
 
         for (let attempt = 1; attempt <= 3; attempt++) {
             try {
@@ -406,7 +423,10 @@ export function useTauriMCPRecording(
                 const status = result.data;
                 console.log(`[TauriMCPRecording] Inject attempt ${attempt}: ${status}`);
 
-                if (status === 'object') return true;
+                if (status === 'object') {
+                    setInjectionStatus('success');
+                    return true;
+                }
             } catch (err) {
                 console.warn(`[TauriMCPRecording] Inject attempt ${attempt} error:`, err);
             }
@@ -417,6 +437,7 @@ export function useTauriMCPRecording(
         }
 
         console.error('[TauriMCPRecording] All injection attempts failed');
+        setInjectionStatus('failed');
         return false;
     }, []);
 
@@ -484,6 +505,9 @@ export function useTauriMCPRecording(
             }
 
             setIsOpen(true);
+            setActionCount(0);
+            actionCountRef.current = 0;
+            setInjectionStatus('pending');
 
             // 2. addInitScript 등록 (네비게이션 시 자동 재주입)
             await installPersistentInjection();
@@ -504,6 +528,7 @@ export function useTauriMCPRecording(
 
             // 6. 녹화 시작
             setIsRecording(true);
+            setRecordingStartTime(Date.now());
             isPausedRef.current = false;
             onReady?.(url);
 
@@ -562,6 +587,8 @@ export function useTauriMCPRecording(
         setIsRecording(false);
         setCurrentUrl(null);
         setScreenshot(null);
+        setInjectionStatus('idle');
+        setRecordingStartTime(null);
         isPausedRef.current = false;
         lastUrlRef.current = null;
 
@@ -580,6 +607,9 @@ export function useTauriMCPRecording(
         isRecording,
         currentUrl,
         screenshot,
+        actionCount,
+        injectionStatus,
+        recordingStartTime,
         startRecording,
         stopRecording,
         pauseRecording,
