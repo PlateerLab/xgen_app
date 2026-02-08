@@ -124,314 +124,6 @@ const HUMAN_CAPTURE_SCRIPT = `(function() {
     return 'ok';
 })()`;
 
-/** 스냅샷 최대 글자 수 */
-const SNAPSHOT_MAX_CHARS = 30000;
-
-/**
- * 스마트 스냅샷 트렁케이션 — 인터랙티브 요소 우선 보존
- * Nexacro 등 접근성 트리가 거대한 사이트에서 입력 필드/버튼/링크가 잘리지 않도록 한다.
- *
- * 전략:
- * 1. 전체 길이가 limit 이하면 그대로 반환
- * 2. 반복되는 메뉴/네비게이션 블록(treeitem, menuitem 연속 10개 이상) 접기
- * 3. 각 줄을 "인터랙티브"와 "구조"로 분류하여 구조 줄 압축
- * 4. 그래도 부족하면 인터랙티브 요소만 보존
- */
-function smartTruncateSnapshot(header: string, body: string, limit: number): string {
-    const full = header + body;
-    if (full.length <= limit) return full;
-
-    let lines = body.split('\n');
-
-    // Phase -1: 불필요 영역 블록 제거 (로그인 폼, 공지사항, 푸터, 저작권 등)
-    // 이미 로그인 완료 후에는 로그인 영역, 공지사항/푸터가 snapshot 공간만 차지
-    lines = removeIrrelevantBlocks(lines);
-
-    // Phase 0: 반복되는 메뉴/트리 블록을 접기 (Nexacro 좌측 메뉴 대응)
-    // treeitem/menuitem이 연속 8개 이상이면 처음 3개 + "... (N개 생략)" + 마지막 2개로 축약
-    lines = collapseRepeatingBlocks(lines);
-
-    // Phase 0.5: img 버튼에 인접 textbox 라벨 주석 추가
-    // "img "btn_popup00" [ref=e1506]" → "img "btn_popup00" [ref=e1506] (← 상품코드 검색)"
-    lines = annotateImgButtons(lines);
-
-    // 인터랙티브 요소 패턴
-    const interactivePattern = /\b(textbox|button|link|combobox|checkbox|radio|menuitem|option|tab\s|slider|spinbutton|searchbox|switch)\b/i;
-    const hasRefPattern = /\[ref=\w+\]/;
-
-    type LineInfo = { text: string; interactive: boolean; index: number };
-    const lineInfos: LineInfo[] = lines.map((text, index) => {
-        const trimmed = text.trim();
-        const interactive = interactivePattern.test(trimmed) ||
-            (hasRefPattern.test(trimmed) && !/^\s*-?\s*(generic|group|region|separator|paragraph|img|banner|navigation|contentinfo|complementary|main|article|section)\b/i.test(trimmed));
-        return { text, interactive, index };
-    });
-
-    // Phase 1: 구조 줄을 압축
-    const compressed = lineInfos.map(info => {
-        if (info.interactive) return info.text;
-        const trimmed = info.text.trim();
-        if (!trimmed) return '';
-        if (/^\s*-?\s*heading\b/i.test(info.text)) return info.text;
-        const indent = info.text.match(/^(\s*)/)?.[1] || '';
-        if (hasRefPattern.test(trimmed)) return `${indent}${trimmed.substring(0, 60)}`;
-        const label = trimmed.substring(0, 40);
-        return `${indent}${label}${trimmed.length > 40 ? '...' : ''}`;
-    });
-
-    const compressedResult = header + compressed.join('\n');
-    if (compressedResult.length <= limit) return compressedResult;
-
-    // Phase 2: 인터랙티브 우선 보존 + 구조는 예산 내에서
-    const interactiveLines = lineInfos.filter(l => l.interactive).map(l => l.text);
-    const budget = limit - header.length - 200;
-    const kept: string[] = [];
-    let usedChars = 0;
-
-    for (const info of lineInfos) {
-        const lineLen = info.text.length + 1;
-        if (info.interactive) {
-            kept.push(info.text);
-            usedChars += lineLen;
-        } else if (usedChars + lineLen < budget * 0.6) {
-            const trimmed = info.text.trim();
-            if (trimmed) {
-                const short = info.text.substring(0, 80);
-                kept.push(short);
-                usedChars += short.length + 1;
-            }
-        }
-    }
-
-    const finalResult = header + kept.join('\n');
-    if (finalResult.length <= limit) return finalResult;
-
-    // Phase 3: 인터랙티브 라인만
-    const interOnly = header + interactiveLines.join('\n');
-    if (interOnly.length <= limit) {
-        return interOnly + '\n\n[... structural elements omitted ...]';
-    }
-    return interOnly.substring(0, limit - 50) + '\n\n[... truncated ...]';
-}
-
-/**
- * 불필요 영역 블록 제거
- * 로그인 완료 후 남아있는 로그인 폼, 공지사항, 푸터, 저작권 등 작업과 무관한 영역을 제거
- * nhescm.co.kr 기준으로 ~8000자 절약 가능
- */
-function removeIrrelevantBlocks(lines: string[]): string[] {
-    const result: string[] = [];
-    // 제거 대상 키워드 패턴 (텍스트에 포함되면 해당 줄 + 하위 들여쓰기 줄 제거)
-    const blockStartPatterns = [
-        /Copyright\b/i,
-        /개인정보처리방침/,
-        /이용약관/,
-        /고객만족\s*서비스/,
-        /고객센터/,
-        /부패행위신고센터/,
-        /카카오톡\s*상담/,
-        /모바일\s*앱\s*다운로드/,
-        /긴급\s*SMS/,
-        /관련사이트/,
-        /서울특별시\s*서대문구/,
-        /계약상담\s*자료실/,
-        /원격지원/,
-        /서비스\s*가입안내/,
-    ];
-    // 로그인 영역: ID/PW textbox + 로그인 버튼이 포함된 블록
-    // "ID 저장", "아이디/비밀번호 찾기" 같은 텍스트가 있으면 로그인 영역
-    const loginPatterns = [
-        /ID\s*저장/,
-        /아이디\/비밀번호\s*찾기/,
-        /회원가입/,
-    ];
-    // 공지사항 영역
-    const noticePatterns = [
-        /공지사항/,
-        /★★필독★★/,
-        /미입고지체상금/,
-        /서비스이용료\s*청구/,
-        /전자세금계산서\s*전송/,
-        /물품구매.*공급계약/,
-        /협력업체\s*온라인/,
-        /미입고\s*손해배상금/,
-    ];
-    // 하단 미확인건수 / 전자계약서 카운터 영역
-    const counterPatterns = [
-        /반품확인서\s*미작성/,
-        /검수\s*미확인\s*건수/,
-        /세금계산서\s*역발행/,
-        /수주\s*미확인\s*건수/,
-        /배송예정서\s*미작성/,
-        /반품\s*미확인\s*건수/,
-        /전자계약서\s*(진행|완료|만료)/,
-        /미확인건수/,
-    ];
-
-    const allPatterns = [...blockStartPatterns, ...loginPatterns, ...noticePatterns, ...counterPatterns];
-
-    let skipUntilIndent = -1; // 이 들여쓰기 이하일 때까지 스킵
-    let skippedCount = 0;
-
-    for (let i = 0; i < lines.length; i++) {
-        const line = lines[i];
-        const indent = (line.match(/^(\s*)/)?.[1] || '').length;
-
-        // 스킵 모드 중이면 하위 줄 제거
-        if (skipUntilIndent >= 0) {
-            if (indent > skipUntilIndent) {
-                skippedCount++;
-                continue;
-            }
-            // 같은 레벨이나 상위 → 스킵 해제
-            skipUntilIndent = -1;
-        }
-
-        // 제거 대상 패턴 확인
-        const isIrrelevant = allPatterns.some(p => p.test(line));
-        if (isIrrelevant) {
-            skipUntilIndent = indent;
-            skippedCount++;
-            continue;
-        }
-
-        result.push(line);
-    }
-
-    if (skippedCount > 0) {
-        result.push(`\n[... ${skippedCount}줄 비작업 영역 제거됨 (로그인/공지/푸터) ...]`);
-    }
-
-    return result;
-}
-
-/**
- * img 버튼(돋보기 등)에 인접한 textbox/label 정보를 주석으로 추가
- * "img "btn_popup00" [ref=e1506]" 앞에 textbox가 있으면
- * → "img "btn_popup00" [ref=e1506] (← textbox "상품코드"의 검색 버튼)"
- * LLM이 어떤 버튼이 어떤 필드에 대응하는지 파악할 수 있게 한다.
- */
-function annotateImgButtons(lines: string[]): string[] {
-    const imgBtnPattern = /img\s+"btn_(popup|search|pup)/i;
-    const textboxPattern = /textbox\b/i;
-    const labelPattern = /generic\s+\[ref=\w+\]:\s*(.+)/;
-
-    const result: string[] = [];
-    for (let i = 0; i < lines.length; i++) {
-        const line = lines[i];
-        if (imgBtnPattern.test(line) && /\[ref=\w+\]/.test(line)) {
-            // 바로 위 1~3줄에서 textbox나 label 찾기
-            let nearLabel = '';
-            for (let j = i - 1; j >= Math.max(0, i - 3); j--) {
-                const prev = lines[j];
-                if (textboxPattern.test(prev)) {
-                    // textbox [ref=e2422] 또는 textbox "라벨" [ref=...] 에서 라벨 추출
-                    const tbMatch = prev.match(/textbox(?:\s+"([^"]*)")?/);
-                    nearLabel = tbMatch?.[1] || 'textbox';
-                    break;
-                }
-                const lblMatch = prev.match(labelPattern);
-                if (lblMatch) {
-                    nearLabel = lblMatch[1].trim().substring(0, 30);
-                    break;
-                }
-            }
-            if (nearLabel) {
-                result.push(`${line} (← "${nearLabel}" 검색 버튼)`);
-            } else {
-                result.push(line);
-            }
-        } else {
-            result.push(line);
-        }
-    }
-    return result;
-}
-
-/**
- * 접근성 트리에서 반복되는 블록(treeitem, menuitem 등) 접기
- * 연속 8개 이상의 같은 유형 요소가 동일 들여쓰기에 나타나면 축약
- */
-function collapseRepeatingBlocks(lines: string[]): string[] {
-    const result: string[] = [];
-    const repeatablePattern = /^\s*-?\s*(treeitem|menuitem|listitem)\b/i;
-    let runStart = -1;
-    let runIndent = '';
-    let runType = '';
-    let runLines: string[] = [];
-
-    const flushRun = () => {
-        if (runLines.length < 8) {
-            result.push(...runLines);
-        } else {
-            // 처음 3개 + 요약 + 마지막 2개
-            result.push(...runLines.slice(0, 3));
-            result.push(`${runIndent}  [... ${runLines.length - 5}개 ${runType} 생략 ...]`);
-            result.push(...runLines.slice(-2));
-        }
-        runLines = [];
-        runStart = -1;
-    };
-
-    for (let i = 0; i < lines.length; i++) {
-        const line = lines[i];
-        const match = line.match(repeatablePattern);
-        if (match) {
-            const indent = line.match(/^(\s*)/)?.[1] || '';
-            const type = match[1].toLowerCase();
-            if (runStart >= 0 && indent === runIndent && type === runType) {
-                runLines.push(line);
-                continue;
-            }
-            // 새 run 시작
-            if (runStart >= 0) flushRun();
-            runStart = i;
-            runIndent = indent;
-            runType = type;
-            runLines = [line];
-        } else {
-            if (runStart >= 0) flushRun();
-            result.push(line);
-        }
-    }
-    if (runStart >= 0) flushRun();
-
-    return result;
-}
-
-/**
- * evaluate 기반 폼 요소 추출 스크립트
- * Nexacro 같은 거대 접근성 트리에서 snapshot 대신
- * 현재 활성 영역의 입력 가능 요소만 빠르게 수집
- */
-const FORM_ELEMENTS_SCRIPT = `(function() {
-    var els = document.querySelectorAll('input:not([type="hidden"]), textarea, select, button, [role="textbox"], [role="button"], [role="combobox"], [role="checkbox"], [role="radio"], [role="listbox"]');
-    var result = [];
-    for (var i = 0; i < els.length && i < 60; i++) {
-        var el = els[i];
-        var rect = el.getBoundingClientRect();
-        if (rect.width === 0 && rect.height === 0) continue;
-        var info = {
-            tag: el.tagName.toLowerCase(),
-            type: el.getAttribute('type') || '',
-            name: el.getAttribute('name') || '',
-            id: el.id || '',
-            placeholder: el.getAttribute('placeholder') || '',
-            ariaLabel: el.getAttribute('aria-label') || '',
-            role: el.getAttribute('role') || '',
-            value: (el.tagName === 'SELECT' ? el.options?.[el.selectedIndex]?.text : el.value) || '',
-            disabled: el.disabled || false,
-            visible: rect.width > 0 && rect.height > 0,
-            x: Math.round(rect.x),
-            y: Math.round(rect.y),
-            w: Math.round(rect.width),
-            h: Math.round(rect.height)
-        };
-        result.push(info);
-    }
-    return JSON.stringify(result);
-})()`;
-
 /**
  * 배포된 워크플로우 ID
  * xgen-workflow에서 agent-xgen 노드가 포함된 워크플로우를 만들고 배포한 뒤,
@@ -499,16 +191,11 @@ const SYSTEM_PROMPT = `당신은 브라우저 자동화 에이전트입니다. �
 7. "하겠습니다" 같은 말만 하지 말고, 실제로 <action>을 실행하세요.
 8. navigate는 사용자가 명시적으로 다른 URL을 지정했을 때만 사용하세요.
 
-## 중요: 스냅샷이 잘린 경우 대처법
+## 중요: 스냅샷 활용법
 
-스냅샷 결과에 "[... truncated ...]"이 있으면 페이지가 너무 커서 잘린 것입니다.
-이 경우 **focused_snapshot**을 사용하세요:
-- 로그인 폼: <action>{"tool": "focused_snapshot", "selector": "form"}</action>
-- 메인 콘텐츠: <action>{"tool": "focused_snapshot", "selector": "#content"}</action>
-- iframe 내부: <action>{"tool": "focused_snapshot", "selector": "iframe"}</action>
-- 특정 영역: <action>{"tool": "focused_snapshot", "selector": ".work-area"}</action>
-
-스냅샷 하단에 "[폼 요소 보충]" 정보가 있으면, 그곳에 입력 가능한 필드 목록이 있으니 참고하세요.
+snapshot은 전체 페이지의 접근성 트리를 원본 그대로 보여줍니다. 페이지가 크면 결과도 길지만 **모든 ref 번호가 포함**되어 있습니다.
+- snapshot 결과를 잘 읽고 원하는 요소의 ref 번호를 찾으세요.
+- snapshot이 너무 길면 focused_snapshot으로 특정 영역만 볼 수도 있습니다.
 
 ## 중요: 페이지 변화 감지 방법
 
@@ -732,6 +419,10 @@ export function useAgentScenarioBuilder(options?: UseAgentScenarioBuilderOptions
     // ─── LLM 호출 (워크플로우 실행 API + SSE 스트리밍) ───
 
     const callLLM = useCallback(async (conversation: ChatMessage[]): Promise<string> => {
+        // input_data 크기 제한 (바이트가 아닌 문자 수 기준)
+        // snapshot 원본을 보존하기 위해 충분히 큰 값 사용
+        const MAX_INPUT_CHARS = 80000;
+
         // 대화를 input_data로 변환
         const parts: string[] = [];
 
@@ -747,8 +438,8 @@ export function useAgentScenarioBuilder(options?: UseAgentScenarioBuilderOptions
         } catch { /* 초기화 전이면 무시 */ }
 
         // 대화 컨텍스트 슬라이딩 윈도우: 오래된 tool 결과 압축
-        // 최근 KEEP_FULL_TOOL_RESULTS개의 tool 메시지만 전체 유지, 이전 것은 한 줄 요약
-        const KEEP_FULL_TOOL_RESULTS = 3;
+        // 최근 1개 tool 메시지만 전체 유지 (snapshot 원본 보존), 이전 것은 요약
+        const KEEP_FULL_TOOL_RESULTS = 1;
         const toolMsgIndices: number[] = [];
         for (let i = 0; i < conversation.length; i++) {
             if (conversation[i].role === 'tool') toolMsgIndices.push(i);
@@ -762,10 +453,15 @@ export function useAgentScenarioBuilder(options?: UseAgentScenarioBuilderOptions
             } else if (msg.role === 'user') {
                 parts.push(`사용자: ${msg.content}`);
             } else if (msg.role === 'assistant') {
-                // 오래된 assistant 메시지도 축약 (2000자 이상이면)
-                const content = msg.content.length > 2000 && i < conversation.length - 4
-                    ? msg.content.substring(0, 500) + '\n[... 이전 응답 축약 ...]'
-                    : msg.content;
+                // assistant 메시지 축약: 최근 2개만 전체 유지, 나머지는 500자
+                const isRecent = i >= conversation.length - 3;
+                let content = msg.content;
+                if (!isRecent && content.length > 500) {
+                    content = content.substring(0, 500) + '\n[... 이전 응답 축약 ...]';
+                } else if (isRecent && content.length > 3000) {
+                    // 최근이라도 3000자 초과 시 축약 (엑셀 데이터 테이블 등)
+                    content = content.substring(0, 1500) + '\n[... 긴 응답 축약 ...]';
+                }
                 parts.push(`어시스턴트: ${content}`);
             } else if (msg.role === 'tool') {
                 if (oldToolIndices.has(i)) {
@@ -774,6 +470,7 @@ export function useAgentScenarioBuilder(options?: UseAgentScenarioBuilderOptions
                     const summary = lines.slice(0, 3).join('\n');
                     parts.push(`도구 결과 (요약):\n${summary}\n[... 이전 도구 결과 축약 ...]`);
                 } else {
+                    // 최근 tool 결과는 원본 전체 유지 (snapshot ref 보존)
                     parts.push(`도구 결과:\n${msg.content}`);
                 }
             }
@@ -782,9 +479,32 @@ export function useAgentScenarioBuilder(options?: UseAgentScenarioBuilderOptions
         // 마지막에 action 태그 사용 리마인더 추가
         parts.push(`[리마인더] 반드시 <action>{"tool": "..."}</action> 형식으로 응답하세요. 텍스트만 응답하면 안 됩니다. snapshot의 ref 번호를 사용하세요. 클릭 결과의 "Current page" 정보를 확인하여 페이지 변화를 감지하세요. 페이지가 변경되었으면 snapshot을 다시 찍으세요. 작업이 남아있으면 반드시 <action> 태그를 포함하세요. 텍스트로만 답변하지 마세요.`);
 
-        const input_data = parts.join('\n\n');
+        let input_data = parts.join('\n\n');
 
-        try {
+        // 크기 제한 초과 시 공격적 축약
+        if (input_data.length > MAX_INPUT_CHARS) {
+            console.warn(`[AgentBuilder] input_data too large (${input_data.length} chars), aggressive trimming...`);
+            // 오래된 메시지부터 제거 (시스템 프롬프트 + 최근 메시지만 유지)
+            const trimmedParts: string[] = [];
+            // 시스템 프롬프트, 브라우저 상태 유지 (처음 2개)
+            trimmedParts.push(parts[0]);
+            if (parts.length > 1 && parts[1].startsWith('[현재 브라우저 상태]')) {
+                trimmedParts.push(parts[1]);
+            }
+            // 최근 6개 메시지만 유지 + 리마인더
+            const recentStart = Math.max(2, parts.length - 7);
+            trimmedParts.push('\n[... 이전 대화 생략 (컨텍스트 크기 제한) ...]\n');
+            for (let i = recentStart; i < parts.length; i++) {
+                trimmedParts.push(parts[i]);
+            }
+            input_data = trimmedParts.join('\n\n');
+            console.log(`[AgentBuilder] Trimmed input_data: ${input_data.length} chars`);
+        }
+
+        console.log(`[AgentBuilder] callLLM input_data size: ${input_data.length} chars (${conversation.length} messages)`);
+
+        // fetch + 재시도 로직
+        const doFetch = async (): Promise<Response> => {
             const response = await apiClient(
                 `${API_BASE_URL}/api/workflow/execute/based_id/stream`,
                 {
@@ -798,60 +518,82 @@ export function useAgentScenarioBuilder(options?: UseAgentScenarioBuilderOptions
                     }),
                 }
             );
+            return response;
+        };
 
-            if (!response.ok) {
-                const errText = await response.text().catch(() => '');
-                throw new Error(`Workflow API error ${response.status}: ${errText}`);
-            }
+        const MAX_RETRIES = 1;
+        let lastError: Error | null = null;
 
-            // SSE 스트림 파싱
-            const reader = response.body?.getReader();
-            if (!reader) throw new Error('No response body stream');
+        for (let attempt = 0; attempt <= MAX_RETRIES; attempt++) {
+            try {
+                if (attempt > 0) {
+                    console.log(`[AgentBuilder] Retrying LLM call (attempt ${attempt + 1})...`);
+                    await new Promise(r => setTimeout(r, 2000)); // 2초 대기 후 재시도
+                }
 
-            const decoder = new TextDecoder();
-            let accumulated = '';
-            let buffer = '';
+                const response = await doFetch();
 
-            while (true) {
-                const { done, value } = await reader.read();
-                if (done) break;
+                if (!response.ok) {
+                    const errText = await response.text().catch(() => '');
+                    throw new Error(`Workflow API error ${response.status}: ${errText}`);
+                }
 
-                buffer += decoder.decode(value, { stream: true });
-                const lines = buffer.split('\n');
-                buffer = lines.pop() || ''; // 미완성 라인 보존
+                // SSE 스트림 파싱
+                const reader = response.body?.getReader();
+                if (!reader) throw new Error('No response body stream');
 
-                for (const line of lines) {
-                    // SSE 형식: "data: {...}" 또는 "event: ...\ndata: {...}"
-                    if (!line.startsWith('data: ')) continue;
-                    const jsonStr = line.slice(6).trim();
-                    if (!jsonStr) continue;
+                const decoder = new TextDecoder();
+                let accumulated = '';
+                let buffer = '';
 
-                    try {
-                        const event = JSON.parse(jsonStr);
-                        if (event.type === 'data' && event.content) {
-                            accumulated += event.content;
-                        } else if (event.type === 'end') {
-                            return accumulated;
-                        } else if (event.type === 'error') {
-                            throw new Error(
-                                event.detail || event.message || 'Workflow execution error'
-                            );
+                while (true) {
+                    const { done, value } = await reader.read();
+                    if (done) break;
+
+                    buffer += decoder.decode(value, { stream: true });
+                    const lines = buffer.split('\n');
+                    buffer = lines.pop() || ''; // 미완성 라인 보존
+
+                    for (const line of lines) {
+                        // SSE 형식: "data: {...}" 또는 "event: ...\ndata: {...}"
+                        if (!line.startsWith('data: ')) continue;
+                        const jsonStr = line.slice(6).trim();
+                        if (!jsonStr) continue;
+
+                        try {
+                            const event = JSON.parse(jsonStr);
+                            if (event.type === 'data' && event.content) {
+                                accumulated += event.content;
+                            } else if (event.type === 'end') {
+                                return accumulated;
+                            } else if (event.type === 'error') {
+                                throw new Error(
+                                    event.detail || event.message || 'Workflow execution error'
+                                );
+                            }
+                            // log, node_status, tool 이벤트는 무시
+                        } catch (e) {
+                            if (e instanceof SyntaxError) continue; // 비-JSON 라인 무시
+                            throw e;
                         }
-                        // log, node_status, tool 이벤트는 무시
-                    } catch (e) {
-                        if (e instanceof SyntaxError) continue; // 비-JSON 라인 무시
-                        throw e;
                     }
                 }
-            }
 
-            // 스트림 종료 시 end 이벤트 없이 끝난 경우
-            return accumulated;
-        } catch (error) {
-            throw new Error(
-                `LLM 호출 실패: ${error instanceof Error ? error.message : String(error)}`
-            );
+                // 스트림 종료 시 end 이벤트 없이 끝난 경우
+                return accumulated;
+            } catch (error) {
+                lastError = error instanceof Error ? error : new Error(String(error));
+                const errMsg = lastError.message;
+                // 네트워크 에러(Load failed, Failed to fetch)만 재시도
+                const isNetworkError = errMsg.includes('Load failed') || errMsg.includes('Failed to fetch') || errMsg.includes('network');
+                if (!isNetworkError || attempt >= MAX_RETRIES) {
+                    throw new Error(`LLM 호출 실패: ${errMsg}`);
+                }
+                console.warn(`[AgentBuilder] Network error: ${errMsg}, will retry...`);
+            }
         }
+
+        throw new Error(`LLM 호출 실패: ${lastError?.message || 'Unknown error'}`);
     }, [resolvedWorkflowId]);
 
     // ─── 브라우저 액션 실행 ───
@@ -895,7 +637,8 @@ export function useAgentScenarioBuilder(options?: UseAgentScenarioBuilderOptions
                     if (result.success && typeof result.data === 'string') {
                         lastSnapshotRef.current = result.data;
                     }
-                    // 탭 목록 + 현재 페이지 정보를 snapshot 앞에 추가
+                    // Claude Code와 동일하게 — Playwright snapshot 원본을 그대로 전달
+                    // 탭 목록 + 현재 페이지 정보만 헤더로 추가
                     let snapshotHeader = '';
                     try {
                         const tabResult = await browserManager.callTool('browser_tabs', { action: 'list' });
@@ -909,31 +652,8 @@ export function useAgentScenarioBuilder(options?: UseAgentScenarioBuilderOptions
                         }
                     } catch { /* ignore */ }
                     const snapshotData = typeof result.data === 'string' ? result.data : '';
-                    let finalOutput = smartTruncateSnapshot(snapshotHeader, snapshotData, SNAPSHOT_MAX_CHARS);
-
-                    // 스냅샷이 잘렸으면 evaluate 기반 폼 요소 보충 정보 추가
-                    if (result.success && (snapshotHeader + snapshotData).length > SNAPSHOT_MAX_CHARS) {
-                        try {
-                            const formResult = await browserManager.evaluate(FORM_ELEMENTS_SCRIPT);
-                            if (formResult.success && formResult.data) {
-                                const raw = typeof formResult.data === 'string' ? formResult.data : JSON.stringify(formResult.data);
-                                const elements = JSON.parse(raw);
-                                if (Array.isArray(elements) && elements.length > 0) {
-                                    const formSummary = elements
-                                        .filter((el: any) => el.visible && !el.disabled)
-                                        .map((el: any) => {
-                                            const label = el.ariaLabel || el.placeholder || el.name || el.id || el.type || el.tag;
-                                            const val = el.value ? ` [현재값: "${el.value.substring(0, 30)}"]` : '';
-                                            return `  - ${el.role || el.tag}${el.type ? `[${el.type}]` : ''}: "${label}"${val} (${el.x},${el.y} ${el.w}x${el.h})`;
-                                        })
-                                        .join('\n');
-                                    if (formSummary) {
-                                        finalOutput += `\n\n[폼 요소 보충 - snapshot이 잘려서 evaluate로 추출]\n${formSummary}`;
-                                    }
-                                }
-                            }
-                        } catch { /* evaluate 실패 시 무시 */ }
-                    }
+                    // 원본 그대로 전달 (잘림 없음)
+                    const finalOutput = snapshotHeader + snapshotData;
 
                     return {
                         success: result.success,
