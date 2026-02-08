@@ -308,6 +308,14 @@ export function useTauriMCPRecording(
                 'window.__XGEN_RECORDER ? window.__XGEN_RECORDER.getActions() : JSON.stringify({events:[],url:window.location.href})'
             );
 
+            console.log('[DEBUG][collectActions] evaluate result:', {
+                success: actionsResult.success,
+                dataType: typeof actionsResult.data,
+                dataPreview: typeof actionsResult.data === 'string'
+                    ? actionsResult.data.substring(0, 200)
+                    : JSON.stringify(actionsResult.data)?.substring(0, 200),
+            });
+
             if (actionsResult.success && actionsResult.data != null) {
                 let payload: { events: any[]; url: string } | null = null;
 
@@ -317,14 +325,17 @@ export function useTauriMCPRecording(
                         if (parsed && Array.isArray(parsed.events)) {
                             payload = parsed;
                         }
-                    } catch {
-                        // JSON 파싱 실패
+                    } catch (parseErr) {
+                        console.error('[DEBUG][collectActions] JSON parse failed:', parseErr, 'raw:', actionsResult.data.substring(0, 300));
                     }
                 } else if (actionsResult.data && Array.isArray(actionsResult.data.events)) {
                     payload = actionsResult.data;
                 }
 
-                if (!payload) return { count: 0 };
+                if (!payload) {
+                    console.log('[DEBUG][collectActions] No valid payload found');
+                    return { count: 0 };
+                }
 
                 const { events, url } = payload;
 
@@ -350,13 +361,15 @@ export function useTauriMCPRecording(
                         merged.push(event);
                     }
 
-                    console.log(`[TauriMCPRecording] Got ${events.length} events → ${merged.length} after merge`);
+                    console.log(`[DEBUG][collectActions] Raw events: ${events.length}, Merged: ${merged.length}`);
+                    console.log('[DEBUG][collectActions] Merged events:', JSON.stringify(merged, null, 2));
                     actionCountRef.current += merged.length;
                     setActionCount(actionCountRef.current);
                     for (const event of merged) {
                         if (event.type === 'action' && event.action) {
                             const a = event.action;
-                            console.log(`[TauriMCPRecording] Action: ${a.type} ${a.selector || ''} ${a.value || ''}`);
+                            const mappedType = a.type === 'input' ? 'type' : a.type === 'keypress' ? 'press_key' : a.type;
+                            console.log(`[DEBUG][collectActions] Processing action: raw_type=${a.type} → mapped_type=${mappedType}, selector=${a.selector || '(none)'}, value=${a.value || '(none)'}, metadata=`, a.metadata);
                             onAction?.({
                                 action_id: `action_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`,
                                 type: a.type === 'input' ? 'type' : a.type === 'keypress' ? 'press_key' : a.type,
@@ -377,7 +390,7 @@ export function useTauriMCPRecording(
                                 in_loop: false,
                             });
                         } else if (event.type === 'navigate' && event.url) {
-                            console.log(`[TauriMCPRecording] Navigate: ${event.url}`);
+                            console.log(`[DEBUG][collectActions] Navigate event: url=${event.url}`);
                             setCurrentUrl(event.url);
                             onNavigate?.(event.url);
                             onAction?.({
@@ -408,15 +421,16 @@ export function useTauriMCPRecording(
 
     // addInitScript로 네비게이션 시 자동 재주입 설치
     const installPersistentInjection = useCallback(async () => {
+        console.log('[DEBUG][installPersistentInjection] Installing addInitScript...');
         try {
             const code = `async (page) => {
                 await page.addInitScript(() => { ${CAPTURE_SCRIPT_IIFE} });
                 return 'persistent-ok';
             }`;
             const result = await browserManager.runCode(code);
-            console.log('[TauriMCPRecording] Persistent injection installed:', result.success);
+            console.log('[DEBUG][installPersistentInjection] Result:', JSON.stringify(result));
         } catch (err) {
-            console.warn('[TauriMCPRecording] Failed to install persistent injection:', err);
+            console.warn('[DEBUG][installPersistentInjection] FAILED:', err);
         }
     }, []);
 
@@ -424,28 +438,31 @@ export function useTauriMCPRecording(
     // runCode/browser_run_code는 browser_evaluate와 다른 컨텍스트일 수 있으므로 사용하지 않음
     const injectCaptureScript = useCallback(async (): Promise<boolean> => {
         const expression = `(function() { ${CAPTURE_SCRIPT_BODY} })()`;
+        console.log('[DEBUG][injectCaptureScript] Starting injection...');
         setInjectionStatus('pending');
 
         for (let attempt = 1; attempt <= 3; attempt++) {
             try {
                 const result = await browserManager.evaluate(expression);
                 const status = result.data;
-                console.log(`[TauriMCPRecording] Inject attempt ${attempt}: ${status}`);
+                console.log(`[DEBUG][injectCaptureScript] Attempt ${attempt}: result.success=${result.success}, result.data=${status}, type=${typeof status}`);
 
                 if (status === 'object') {
+                    console.log('[DEBUG][injectCaptureScript] Injection SUCCESS');
                     setInjectionStatus('success');
                     return true;
                 }
             } catch (err) {
-                console.warn(`[TauriMCPRecording] Inject attempt ${attempt} error:`, err);
+                console.warn(`[DEBUG][injectCaptureScript] Attempt ${attempt} error:`, err);
             }
 
             if (attempt < 3) {
+                console.log(`[DEBUG][injectCaptureScript] Waiting 1s before retry...`);
                 await new Promise(r => setTimeout(r, 1000));
             }
         }
 
-        console.error('[TauriMCPRecording] All injection attempts failed');
+        console.error('[DEBUG][injectCaptureScript] All 3 injection attempts FAILED');
         setInjectionStatus('failed');
         return false;
     }, []);
@@ -500,15 +517,20 @@ export function useTauriMCPRecording(
     }, [stopPolling]);
 
     const startRecording = useCallback(async (url: string) => {
+        console.log('[DEBUG][startRecording] ========== START RECORDING ==========');
+        console.log('[DEBUG][startRecording] URL:', url);
         try {
             // 1. Playwright MCP 시작
+            console.log('[DEBUG][startRecording] Step 1: Starting Playwright MCP...');
             const startResult = await browserManager.startForScenario({
                 scenarioId: `rec_${Date.now()}`,
                 executionId: `rec_exec_${Date.now()}`,
                 scenarioName: 'Tauri MCP Recording',
             });
+            console.log('[DEBUG][startRecording] Step 1 result:', JSON.stringify(startResult));
 
             if (!startResult.success) {
+                console.error('[DEBUG][startRecording] Step 1 FAILED:', startResult.error);
                 onError?.(startResult.error || 'Failed to start Playwright browser');
                 return;
             }
@@ -519,57 +541,69 @@ export function useTauriMCPRecording(
             setInjectionStatus('pending');
 
             // 2. addInitScript 등록 (네비게이션 시 자동 재주입)
+            console.log('[DEBUG][startRecording] Step 2: Installing persistent injection...');
             await installPersistentInjection();
 
             // 3. URL 이동
+            console.log('[DEBUG][startRecording] Step 3: Navigating to URL...');
             await browserManager.navigate(url);
             setCurrentUrl(url);
             lastUrlRef.current = url;
 
             // 4. 페이지 로드 대기 (충분히 대기)
+            console.log('[DEBUG][startRecording] Step 4: Waiting 2s for page load...');
             await new Promise((resolve) => setTimeout(resolve, 2000));
 
             // 5. 캡처 스크립트 주입 (재시도 포함)
+            console.log('[DEBUG][startRecording] Step 5: Injecting capture script...');
             const injected = await injectCaptureScript();
+            console.log('[DEBUG][startRecording] Step 5 result: injected=', injected);
             if (!injected) {
-                console.warn('[TauriMCPRecording] Initial injection failed, polling will retry');
+                console.warn('[DEBUG][startRecording] Initial injection failed, polling will retry');
             }
 
             // 6. 녹화 시작
+            console.log('[DEBUG][startRecording] Step 6: Setting recording state...');
             setIsRecording(true);
             setRecordingStartTime(Date.now());
             isPausedRef.current = false;
             onReady?.(url);
 
             // 7. 폴링 시작
+            console.log('[DEBUG][startRecording] Step 7: Starting polling loop...');
             startPolling();
 
-            console.log('[TauriMCPRecording] Recording started:', url);
+            console.log('[DEBUG][startRecording] ========== RECORDING STARTED ==========');
         } catch (err) {
             const msg = err instanceof Error ? err.message : 'Failed to start recording';
             onError?.(msg);
-            console.error('[TauriMCPRecording] Start error:', err);
+            console.error('[DEBUG][startRecording] FATAL ERROR:', err);
         }
     }, [installPersistentInjection, injectCaptureScript, startPolling, onReady, onError]);
 
     const stopRecording = useCallback(async () => {
+        console.log('[DEBUG][stopRecording] ========== STOP RECORDING ==========');
         // 중복 호출 방지
-        if (isStoppingRef.current) return;
+        if (isStoppingRef.current) {
+            console.log('[DEBUG][stopRecording] Already stopping, skip');
+            return;
+        }
         isStoppingRef.current = true;
 
         try {
             // 1. 폴링 중지 (새 폴링 사이클 방지)
+            console.log('[DEBUG][stopRecording] Step 1: Stopping polling...');
             stopPolling();
 
             // 2. 마지막으로 남은 액션 수집 (핵심!)
-            console.log('[TauriMCPRecording] Collecting remaining actions before stop...');
+            console.log('[DEBUG][stopRecording] Step 2: Final action collection...');
             const { count } = await collectActions();
-            console.log(`[TauriMCPRecording] Final collection: ${count} events`);
+            console.log(`[DEBUG][stopRecording] Final collection: ${count} events, total actionCount=${actionCountRef.current}`);
 
             // 3. 상태 업데이트
             setIsRecording(false);
             isPausedRef.current = false;
-            console.log('[TauriMCPRecording] Recording stopped (browser kept open)');
+            console.log('[DEBUG][stopRecording] ========== RECORDING STOPPED (browser kept open) ==========');
         } finally {
             isStoppingRef.current = false;
         }
@@ -591,6 +625,7 @@ export function useTauriMCPRecording(
     }, []);
 
     const closeBrowser = useCallback(async () => {
+        console.log('[DEBUG][closeBrowser] ========== CLOSING BROWSER ==========');
         stopPolling();
         setIsOpen(false);
         setIsRecording(false);
@@ -603,12 +638,13 @@ export function useTauriMCPRecording(
 
         try {
             await browserManager.closeBrowser();
+            console.log('[DEBUG][closeBrowser] browserManager.closeBrowser() success');
         } catch (err) {
-            console.warn('[TauriMCPRecording] Error closing browser:', err);
+            console.warn('[DEBUG][closeBrowser] Error closing browser:', err);
         }
 
         onClose?.();
-        console.log('[TauriMCPRecording] Browser closed');
+        console.log('[DEBUG][closeBrowser] ========== BROWSER CLOSED ==========');
     }, [stopPolling, onClose]);
 
     return {

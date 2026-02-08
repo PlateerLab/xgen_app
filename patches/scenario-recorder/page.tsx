@@ -190,6 +190,14 @@ const ScenarioRecorderPage: React.FC = () => {
         closeBrowser: closeTauriMCPBrowser,
     } = useTauriMCPRecording({
         onAction: (partialAction) => {
+            console.log('[DEBUG][page.onAction] Received action from hook:', {
+                type: partialAction.type,
+                selector: partialAction.selector,
+                value: partialAction.value,
+                url: (partialAction as any).url,
+                in_loop: (partialAction as any).in_loop,
+                selector_alternatives_count: partialAction.selector_alternatives?.length,
+            });
             const newAction: RecordedAction = {
                 action_id: partialAction.action_id || `action_${Date.now()}_${++actionIdCounter.current}`,
                 type: partialAction.type || 'click',
@@ -200,22 +208,32 @@ const ScenarioRecorderPage: React.FC = () => {
                 timestamp: partialAction.timestamp || new Date().toISOString(),
                 element_tag: partialAction.element_tag,
                 element_text: partialAction.element_text,
+                url: (partialAction as any).url,
                 wait_after: partialAction.wait_after ?? 0,
                 only_if_confirmed: partialAction.only_if_confirmed ?? false,
+                in_loop: (partialAction as any).in_loop ?? false,
             };
-            setActions((prev) => [...prev, newAction]);
+            console.log('[DEBUG][page.onAction] Created RecordedAction:', JSON.stringify(newAction));
+            setActions((prev) => {
+                console.log(`[DEBUG][page.onAction] Actions count: ${prev.length} → ${prev.length + 1}`);
+                return [...prev, newAction];
+            });
         },
         onReady: (url) => {
+            console.log('[DEBUG][page.onReady] Recording ready, url:', url);
             setCurrentUrl(url);
             setIsRecording(true);
         },
         onNavigate: (url) => {
+            console.log('[DEBUG][page.onNavigate] URL changed:', url);
             setCurrentUrl(url);
         },
         onError: (errorMsg) => {
+            console.error('[DEBUG][page.onError] Error:', errorMsg);
             setError(errorMsg);
         },
         onClose: () => {
+            console.log('[DEBUG][page.onClose] Browser closed callback');
             setIsRecording(false);
             setIsPaused(false);
         },
@@ -275,17 +293,23 @@ const ScenarioRecorderPage: React.FC = () => {
     }, [recordingMode, isRecording, sessionId, isPaused, isWsConnected]);
 
     const loadScenarios = async () => {
+        console.log('[DEBUG][loadScenarios] Loading scenarios from backend...');
         try {
             const response = await listScenarios();
+            console.log('[DEBUG][loadScenarios] Response:', JSON.stringify(response));
             if (response.success) {
+                console.log(`[DEBUG][loadScenarios] Loaded ${response.scenarios?.length || 0} scenarios`);
                 setScenarios(response.scenarios);
+            } else {
+                console.warn('[DEBUG][loadScenarios] Response not success:', response);
             }
         } catch (err) {
-            console.error('Failed to load scenarios:', err);
+            console.error('[DEBUG][loadScenarios] FAILED:', err);
         }
     };
 
     const handleStartRecording = async () => {
+        console.log('[DEBUG][handleStartRecording] mode:', recordingMode, 'startUrl:', startUrl);
         setError(null);
 
         if (recordingMode === 'tauri-mcp') {
@@ -294,12 +318,14 @@ const ScenarioRecorderPage: React.FC = () => {
                 setError('Start URL is required');
                 return;
             }
+            console.log('[DEBUG][handleStartRecording] Resetting state and starting Tauri MCP recording...');
             setActions([]);
             setSelectedAction(null);
             actionIdCounter.current = 0;
             setShowStopBanner(false);
             setElapsedSeconds(0);
             await startTauriMCPRecording(startUrl);
+            console.log('[DEBUG][handleStartRecording] startTauriMCPRecording returned');
             return;
         }
 
@@ -348,11 +374,13 @@ const ScenarioRecorderPage: React.FC = () => {
     };
 
     const handleStopRecording = async () => {
+        console.log('[DEBUG][handleStopRecording] mode:', recordingMode, 'actions count:', actions.length);
         if (recordingMode === 'tauri-mcp') {
             await stopTauriMCPRecording();
             setIsRecording(false);
             setIsPaused(false);
             setShowStopBanner(true);
+            console.log('[DEBUG][handleStopRecording] Tauri MCP stopped, actions:', actions.length);
             return;
         }
 
@@ -422,6 +450,11 @@ const ScenarioRecorderPage: React.FC = () => {
     };
 
     const handleSaveScenario = async (name: string, description: string, tags: string[]) => {
+        console.log('[DEBUG][handleSaveScenario] ========== SAVE START ==========');
+        console.log('[DEBUG][handleSaveScenario] name:', name, 'description:', description, 'tags:', tags);
+        console.log('[DEBUG][handleSaveScenario] actions count:', actions.length, 'mode:', recordingMode);
+        console.log('[DEBUG][handleSaveScenario] Raw actions:', JSON.stringify(actions, null, 2));
+
         if (actions.length === 0) {
             setError('No actions to save');
             return;
@@ -430,6 +463,7 @@ const ScenarioRecorderPage: React.FC = () => {
         setIsLoading(true);
         try {
             const isLocalMode = recordingMode === 'popup' || recordingMode === 'tauri-mcp';
+            console.log('[DEBUG][handleSaveScenario] isLocalMode:', isLocalMode);
             // 백엔드 pydantic 검증을 위해 모든 필수 필드 보장
             const sanitizedActions = actions.map((a) => ({
                 action_id: a.action_id,
@@ -457,6 +491,7 @@ const ScenarioRecorderPage: React.FC = () => {
                 ...(a.name ? { name: a.name } : {}),
                 ...(a.description ? { description: a.description } : {}),
             }));
+            console.log('[DEBUG][handleSaveScenario] sanitizedActions:', JSON.stringify(sanitizedActions, null, 2));
             const scenarioData = isLocalMode ? {
                 name,
                 description,
@@ -511,9 +546,16 @@ const ScenarioRecorderPage: React.FC = () => {
                 setError(response.message || 'Failed to save scenario');
             }
         } catch (err) {
+            console.error('[DEBUG][handleSaveScenario] CATCH error:', err);
+            console.error('[DEBUG][handleSaveScenario] Error type:', typeof err, 'constructor:', (err as any)?.constructor?.name);
+            if (err instanceof Error) {
+                console.error('[DEBUG][handleSaveScenario] Error message:', err.message);
+                console.error('[DEBUG][handleSaveScenario] Error stack:', err.stack);
+            }
             setError(err instanceof Error ? err.message : 'Failed to save scenario');
         } finally {
             setIsLoading(false);
+            console.log('[DEBUG][handleSaveScenario] ========== SAVE END ==========');
         }
     };
 
