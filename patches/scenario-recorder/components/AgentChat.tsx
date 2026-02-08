@@ -1,0 +1,276 @@
+'use client';
+
+import React, { useState, useRef, useEffect } from 'react';
+import { FiSend, FiGlobe, FiX, FiTrash2, FiRefreshCw, FiCpu } from 'react-icons/fi';
+import { useAgentScenarioBuilder, type ChatMessage } from '../hooks/useAgentScenarioBuilder';
+import { apiClient } from '@/app/_common/api/helper/apiClient';
+import { API_BASE_URL } from '@/app/config';
+import type { RecordedAction } from '../types';
+import styles from './AgentChat.module.scss';
+
+interface WorkflowInfo {
+    workflow_id: string;
+    workflow_name: string;
+    is_deployed?: boolean;
+    [key: string]: unknown;
+}
+
+interface AgentChatProps {
+    /** Agent가 생성한 액션 목록을 부모에게 전달 */
+    onActionsChange?: (actions: Partial<RecordedAction>[]) => void;
+    /** 시나리오 저장 시작 URL 설정 */
+    onUrlChange?: (url: string) => void;
+}
+
+const AgentChat: React.FC<AgentChatProps> = ({ onActionsChange, onUrlChange }) => {
+    const [workflowId, setWorkflowId] = useState(
+        () => (typeof window !== 'undefined' && localStorage.getItem('agent_workflow_id')) || ''
+    );
+    const [workflows, setWorkflows] = useState<WorkflowInfo[]>([]);
+    const [isLoadingWorkflows, setIsLoadingWorkflows] = useState(false);
+
+    const {
+        messages,
+        actions,
+        isProcessing,
+        isBrowserOpen,
+        currentUrl,
+        sendMessage,
+        startBrowser,
+        closeBrowser,
+        clearChat,
+    } = useAgentScenarioBuilder({ workflowId });
+
+    const [inputValue, setInputValue] = useState('');
+    const [startUrl, setStartUrl] = useState('https://');
+    const messagesEndRef = useRef<HTMLDivElement>(null);
+
+    // 워크플로우 목록 로드 (apiClient로 인증 처리)
+    const loadWorkflows = async () => {
+        setIsLoadingWorkflows(true);
+        try {
+            const response = await apiClient(`${API_BASE_URL}/api/workflow/list/detail`);
+            if (!response.ok) {
+                const err = await response.json().catch(() => ({ detail: response.statusText }));
+                throw new Error(err.detail || 'Failed to load workflows');
+            }
+            const data = await response.json();
+            setWorkflows(data.workflows || []);
+        } catch (err) {
+            console.error('[AgentChat] Failed to load workflows:', err);
+        } finally {
+            setIsLoadingWorkflows(false);
+        }
+    };
+
+    // 초기 로드
+    useEffect(() => {
+        loadWorkflows();
+    }, []);
+
+    // workflow_id 변경 시 localStorage 저장
+    useEffect(() => {
+        if (workflowId) {
+            localStorage.setItem('agent_workflow_id', workflowId);
+        }
+    }, [workflowId]);
+
+    // 액션 변경 시 부모에게 알림
+    useEffect(() => {
+        onActionsChange?.(actions);
+    }, [actions, onActionsChange]);
+
+    // URL 변경 시 부모에게 알림
+    useEffect(() => {
+        if (currentUrl) {
+            onUrlChange?.(currentUrl);
+        }
+    }, [currentUrl, onUrlChange]);
+
+    // 자동 스크롤
+    useEffect(() => {
+        messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+    }, [messages]);
+
+    const handleSend = async () => {
+        const msg = inputValue.trim();
+        if (!msg || isProcessing) return;
+        setInputValue('');
+        await sendMessage(msg);
+    };
+
+    const handleKeyDown = (e: React.KeyboardEvent) => {
+        if (e.key === 'Enter' && !e.shiftKey) {
+            e.preventDefault();
+            handleSend();
+        }
+    };
+
+    const handleStartBrowser = async () => {
+        const url = startUrl.trim();
+        if (!url || url === 'https://') return;
+        if (!workflowId.trim()) {
+            alert('워크플로우를 선택해주세요.');
+            return;
+        }
+        await startBrowser(url);
+    };
+
+    const renderMessage = (msg: ChatMessage) => {
+        if (msg.isLoading) {
+            return (
+                <div key={msg.id} className={`${styles.message} ${styles.assistant}`}>
+                    <div className={styles.loading}>
+                        <span /><span /><span />
+                    </div>
+                </div>
+            );
+        }
+
+        const roleClass = styles[msg.role] || '';
+
+        return (
+            <div key={msg.id} className={`${styles.message} ${roleClass}`}>
+                <div>{msg.content}</div>
+                {msg.actions && msg.actions.length > 0 && (
+                    <div className={styles.actionBadges}>
+                        {msg.actions.map((a, i) => (
+                            <span key={i} className={styles.actionBadge}>
+                                {a.type}{a.selector ? ` ${a.selector.substring(0, 30)}` : ''}
+                            </span>
+                        ))}
+                    </div>
+                )}
+            </div>
+        );
+    };
+
+    const selectedWorkflow = workflows.find(w => w.workflow_id === workflowId);
+
+    // 브라우저 미시작 상태: 시작 화면
+    if (!isBrowserOpen) {
+        return (
+            <div className={styles.container}>
+                <div className={styles.header}>
+                    <h3>AI Scenario Builder</h3>
+                </div>
+                <div className={styles.startSection}>
+                    <div className={styles.startIcon}><FiCpu /></div>
+                    <h3 className={styles.startTitle}>AI로 시나리오 만들기</h3>
+                    <p className={styles.startDesc}>
+                        워크플로우를 선택하고 URL을 입력한 뒤 브라우저를 열면,<br />
+                        대화를 통해 AI가 브라우저를 제어하며 시나리오를 만듭니다.
+                    </p>
+
+                    {/* Workflow 선택 */}
+                    <div className={styles.startForm}>
+                        <select
+                            className={styles.workflowSelect}
+                            value={workflowId}
+                            onChange={(e) => setWorkflowId(e.target.value)}
+                        >
+                            <option value="">-- 워크플로우 선택 --</option>
+                            {workflows.map((w) => (
+                                <option key={w.workflow_id} value={w.workflow_id}>
+                                    {w.workflow_name}
+                                    {(w as any).is_deployed ? ' (배포됨)' : ''}
+                                </option>
+                            ))}
+                        </select>
+                        <button
+                            className={styles.refreshBtn}
+                            onClick={loadWorkflows}
+                            disabled={isLoadingWorkflows}
+                            title="워크플로우 목록 새로고침"
+                        >
+                            <FiRefreshCw className={isLoadingWorkflows ? styles.spinning : ''} />
+                        </button>
+                    </div>
+
+                    {/* URL 입력 + Start */}
+                    <div className={styles.startForm}>
+                        <input
+                            type="text"
+                            className={styles.urlInput}
+                            placeholder="https://example.com"
+                            value={startUrl}
+                            onChange={(e) => setStartUrl(e.target.value)}
+                            onKeyDown={(e) => {
+                                if (e.key === 'Enter') handleStartBrowser();
+                            }}
+                        />
+                        <button
+                            className={styles.startBtn}
+                            onClick={handleStartBrowser}
+                            disabled={!startUrl.trim() || startUrl.trim() === 'https://' || !workflowId}
+                        >
+                            <FiGlobe />
+                            Start
+                        </button>
+                    </div>
+                </div>
+            </div>
+        );
+    }
+
+    // 브라우저 열린 상태: 채팅 화면
+    return (
+        <div className={styles.container}>
+            <div className={styles.header}>
+                <h3>AI Scenario Builder</h3>
+                <div className={styles.headerActions}>
+                    {selectedWorkflow && (
+                        <span className={styles.urlBadge} title={`Workflow: ${selectedWorkflow.workflow_name}`}>
+                            {selectedWorkflow.workflow_name}
+                        </span>
+                    )}
+                    {currentUrl && (
+                        <span className={styles.urlBadge} title={currentUrl}>
+                            {currentUrl}
+                        </span>
+                    )}
+                    <button
+                        className={styles.smallBtn}
+                        onClick={clearChat}
+                        title="Clear chat"
+                    >
+                        <FiTrash2 />
+                    </button>
+                    <button
+                        className={styles.smallBtn}
+                        onClick={closeBrowser}
+                        title="Close browser"
+                    >
+                        <FiX />
+                    </button>
+                </div>
+            </div>
+
+            <div className={styles.messages}>
+                {messages.map(renderMessage)}
+                <div ref={messagesEndRef} />
+            </div>
+
+            <div className={styles.inputArea}>
+                <textarea
+                    className={styles.input}
+                    placeholder="예: 로그인 페이지에서 아이디와 비밀번호를 입력하고 로그인 버튼을 클릭해줘"
+                    value={inputValue}
+                    onChange={(e) => setInputValue(e.target.value)}
+                    onKeyDown={handleKeyDown}
+                    disabled={isProcessing}
+                    rows={1}
+                />
+                <button
+                    className={styles.sendBtn}
+                    onClick={handleSend}
+                    disabled={isProcessing || !inputValue.trim()}
+                >
+                    <FiSend />
+                </button>
+            </div>
+        </div>
+    );
+};
+
+export default AgentChat;

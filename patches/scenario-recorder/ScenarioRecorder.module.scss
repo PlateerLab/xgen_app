@@ -1,0 +1,665 @@
+@use "@/app/_common/_variables" as *;
+
+// ─── Layout ───
+.container {
+    display: flex;
+    flex-direction: column;
+    height: 100vh;
+    background: linear-gradient(135deg, $gray-50 0%, $white 100%);
+}
+
+// ─── Header ───
+.header {
+    background-color: $white;
+    border-bottom: 1px solid $gray-200;
+    box-shadow: $shadow-sm;
+}
+
+.titleBar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: $spacing-md $spacing-lg;
+}
+
+.headerLeft {
+    display: flex;
+    flex-direction: column;
+    gap: $spacing-xs;
+}
+
+.title {
+    font-size: $font-size-xl;
+    font-weight: 700;
+    color: $gray-900;
+    margin: 0;
+}
+
+.subtitle {
+    font-size: $font-size-sm;
+    color: $gray-500;
+}
+
+.headerActions {
+    display: flex;
+    align-items: center;
+    gap: $spacing-sm;
+}
+
+// ─── Toolbar (Manual mode only) ───
+.toolbar {
+    display: flex;
+    align-items: center;
+    gap: $spacing-sm;
+    padding: $spacing-sm $spacing-lg;
+    border-top: 1px solid $gray-100;
+    background-color: $gray-50;
+    flex-wrap: wrap;
+}
+
+.toolbarSeparator {
+    width: 1px;
+    height: 24px;
+    background-color: $gray-300;
+    margin: 0 $spacing-xs;
+}
+
+.toolbarSpacer {
+    flex: 1;
+}
+
+// ─── Mode Toggle ───
+.modeToggle {
+    display: flex;
+    background: $gray-100;
+    border-radius: $radius-md;
+    padding: $spacing-xs;
+}
+
+.modeButton {
+    display: flex;
+    align-items: center;
+    gap: $spacing-xs;
+    padding: $spacing-sm $spacing-md;
+    border: none;
+    background: transparent;
+    font-size: $font-size-xs;
+    font-weight: 500;
+    color: $gray-600;
+    cursor: pointer;
+    border-radius: $radius-sm;
+    transition: all 0.2s ease;
+
+    &:hover:not(:disabled):not(.active) {
+        color: $gray-800;
+    }
+
+    &.active {
+        background-color: $white;
+        color: $primary-blue;
+        box-shadow: $shadow-sm;
+    }
+
+    &:disabled {
+        opacity: 0.5;
+        cursor: not-allowed;
+    }
+
+    svg {
+        width: 14px;
+        height: 14px;
+    }
+}
+
+// ─── Status Indicator ───
+.statusIndicator {
+    display: flex;
+    align-items: center;
+    gap: $spacing-xs;
+    padding: $spacing-xs $spacing-sm;
+    border-radius: $radius-md;
+    font-size: $font-size-xs;
+    font-weight: 500;
+
+    &.recording {
+        background: rgba($success, 0.1);
+        color: $green-700;
+        border: 1px solid rgba($success, 0.3);
+    }
+
+    &.paused {
+        background: rgba($warning, 0.1);
+        color: $primary-yellow;
+        border: 1px solid rgba($warning, 0.3);
+    }
+
+    &.stopped {
+        background: $gray-100;
+        color: $gray-700;
+        border: 1px solid $gray-300;
+    }
+}
+
+.statusDot {
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background-color: currentColor;
+    animation: pulse 1s ease-in-out infinite;
+}
+
+.statusUrl {
+    color: $gray-600;
+    max-width: 200px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+@keyframes pulse {
+    0%, 100% { opacity: 1; }
+    50% { opacity: 0.5; }
+}
+
+// ─── URL Bar ───
+.urlBar {
+    display: flex;
+    align-items: center;
+    flex: 1;
+    max-width: 500px;
+    background-color: $white;
+    border: 1px solid $gray-300;
+    border-radius: $radius-md;
+    padding: 0 $spacing-sm;
+    transition: border-color 0.15s ease, box-shadow 0.15s ease;
+
+    &:focus-within {
+        border-color: $primary-blue;
+        box-shadow: 0 0 0 3px rgba($primary-blue, 0.1);
+    }
+}
+
+.urlIcon {
+    color: $gray-400;
+    margin-right: $spacing-xs;
+    flex-shrink: 0;
+}
+
+.urlInput {
+    flex: 1;
+    border: none;
+    background: transparent;
+    font-size: $font-size-sm;
+    color: $gray-700;
+    padding: 0.625rem 0;
+
+    &:focus { outline: none; }
+    &:disabled { color: $gray-400; }
+}
+
+.sessionBar {
+    width: 200px;
+}
+
+.sessionInput {
+    width: 100%;
+    border: 1px solid $gray-200;
+    border-radius: $radius-md;
+    padding: 0.625rem $spacing-sm;
+    font-size: $font-size-sm;
+    color: $gray-700;
+    transition: border-color 0.15s ease, box-shadow 0.15s ease;
+
+    &:focus {
+        outline: none;
+        border-color: $primary-blue;
+        box-shadow: 0 0 0 3px rgba($primary-blue, 0.1);
+    }
+
+    &:disabled {
+        background-color: $gray-100;
+        color: $gray-400;
+    }
+}
+
+// ─── Control Buttons ───
+.controlButton {
+    display: flex;
+    align-items: center;
+    gap: $spacing-xs;
+    padding: 0.625rem $spacing-md;
+    border: none;
+    border-radius: $radius-md;
+    font-size: $font-size-sm;
+    font-weight: 500;
+    cursor: pointer;
+    transition: all 0.2s ease;
+
+    &:hover:not(:disabled) {
+        transform: translateY(-1px);
+    }
+
+    &:disabled {
+        opacity: 0.5;
+        cursor: not-allowed;
+        transform: none;
+    }
+
+    svg {
+        width: 16px;
+        height: 16px;
+    }
+}
+
+.startButton {
+    background-color: $success;
+    color: $white;
+
+    &:hover:not(:disabled) {
+        background-color: $green-600;
+        box-shadow: 0 4px 12px rgba($success, 0.3);
+    }
+}
+
+.pauseButton {
+    background-color: $warning;
+    color: $white;
+
+    &:hover:not(:disabled) {
+        background-color: $primary-yellow;
+        box-shadow: 0 4px 12px rgba($warning, 0.3);
+    }
+}
+
+.stopButton {
+    background-color: $error;
+    color: $white;
+
+    &:hover:not(:disabled) {
+        background-color: $red-600;
+        box-shadow: 0 4px 12px rgba($error, 0.3);
+    }
+}
+
+.importButton {
+    background-color: $white;
+    color: $gray-700;
+    border: 1px solid $gray-300;
+
+    &:hover:not(:disabled) {
+        background-color: $gray-50;
+        border-color: $gray-400;
+        box-shadow: $shadow-sm;
+    }
+}
+
+.saveButton {
+    background-color: $primary-blue;
+    color: $white;
+
+    &:hover:not(:disabled) {
+        background-color: $blue-700;
+        box-shadow: 0 4px 12px rgba($primary-blue, 0.3);
+    }
+}
+
+.saveButtonHighlight {
+    background-color: $blue-600 !important;
+    animation: pulse-save 1.5s ease-in-out 3;
+}
+
+@keyframes pulse-save {
+    0%, 100% { box-shadow: 0 0 0 0 rgba($primary-blue, 0.5); }
+    50% { box-shadow: 0 0 0 6px rgba($primary-blue, 0); }
+}
+
+// ─── Banners ───
+.errorBanner {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: $spacing-sm $spacing-lg;
+    background-color: rgba($error, 0.05);
+    border-bottom: 1px solid rgba($error, 0.2);
+    color: $red-800;
+    font-size: $font-size-sm;
+
+    button {
+        background: none;
+        border: none;
+        color: $red-800;
+        font-size: $font-size-xl;
+        cursor: pointer;
+        padding: 0;
+        line-height: 1;
+    }
+}
+
+.infoBanner {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: $spacing-sm $spacing-lg;
+    background-color: $blue-50;
+    border-bottom: 1px solid $blue-200;
+    color: $blue-800;
+    font-size: $font-size-sm;
+    gap: $spacing-md;
+}
+
+.infoBannerActions {
+    display: flex;
+    gap: $spacing-sm;
+    flex-shrink: 0;
+}
+
+.infoBannerSave {
+    display: flex;
+    align-items: center;
+    gap: $spacing-xs;
+    padding: $spacing-xs $spacing-sm;
+    background-color: $blue-500;
+    color: $white;
+    border: none;
+    border-radius: $radius-sm;
+    cursor: pointer;
+    font-size: $font-size-xs;
+    font-weight: 500;
+
+    &:hover { background-color: $primary-blue; }
+}
+
+.infoBannerDismiss {
+    padding: $spacing-xs $spacing-sm;
+    background: none;
+    color: $blue-800;
+    border: 1px solid $blue-300;
+    border-radius: $radius-sm;
+    cursor: pointer;
+    font-size: $font-size-xs;
+
+    &:hover { background-color: $blue-100; }
+}
+
+.infoBannerClose {
+    padding: $spacing-xs $spacing-sm;
+    background: none;
+    color: $gray-500;
+    border: 1px solid $gray-300;
+    border-radius: $radius-sm;
+    cursor: pointer;
+    font-size: $font-size-xs;
+
+    &:hover { background-color: $gray-100; }
+}
+
+// ─── Main Content ───
+.main {
+    display: flex;
+    flex: 1;
+    overflow: hidden;
+}
+
+.browserPanel {
+    width: 50%;
+    min-width: 400px;
+    background-color: $white;
+    display: flex;
+    flex-direction: column;
+    border-right: 1px solid $gray-200;
+}
+
+.showBrowserButton {
+    position: absolute;
+    left: 0;
+    top: 50%;
+    transform: translateY(-50%);
+    background-color: $primary-blue;
+    color: $white;
+    border: none;
+    border-radius: 0 $radius-md $radius-md 0;
+    padding: $spacing-sm $spacing-xs;
+    cursor: pointer;
+    z-index: 10;
+
+    &:hover { background-color: $blue-700; }
+}
+
+.centerPanel {
+    flex: 1;
+    min-width: 300px;
+    background-color: $white;
+    display: flex;
+    flex-direction: column;
+    border-right: 1px solid $gray-200;
+}
+
+.rightPanel {
+    width: 350px;
+    min-width: 300px;
+    background-color: $white;
+    display: flex;
+    flex-direction: column;
+}
+
+// ─── Panel Tabs ───
+.panelTabs {
+    display: flex;
+    border-bottom: 1px solid $gray-200;
+    background-color: $white;
+}
+
+.panelTab {
+    display: flex;
+    align-items: center;
+    gap: $spacing-xs;
+    padding: $spacing-sm $spacing-md;
+    border: none;
+    background: none;
+    font-size: $font-size-sm;
+    font-weight: 500;
+    color: $gray-500;
+    cursor: pointer;
+    transition: all 0.15s ease;
+    border-bottom: 2px solid transparent;
+
+    &:hover {
+        color: $gray-700;
+        background-color: $gray-50;
+    }
+
+    &.active {
+        color: $primary-blue;
+        border-bottom-color: $primary-blue;
+    }
+
+    svg {
+        width: 16px;
+        height: 16px;
+    }
+}
+
+.panelContent {
+    flex: 1;
+    overflow-y: auto;
+}
+
+.panelHeader {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: $spacing-sm $spacing-md;
+    border-bottom: 1px solid $gray-200;
+
+    h2 {
+        font-size: $font-size-sm;
+        font-weight: 600;
+        color: $gray-700;
+        margin: 0;
+    }
+}
+
+.toggleButton {
+    background: none;
+    border: none;
+    color: $gray-500;
+    cursor: pointer;
+    padding: $spacing-xs;
+    border-radius: $radius-sm;
+
+    &:hover {
+        color: $gray-700;
+        background-color: $gray-100;
+    }
+}
+
+// ─── Popup Mode Info Card ───
+.popupModeInfo {
+    flex: 1;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: $spacing-xl;
+    background-color: $gray-50;
+}
+
+.infoCard {
+    max-width: 420px;
+    padding: $spacing-xl;
+    background-color: $white;
+    border-radius: $radius-xl;
+    box-shadow: $shadow-md;
+    text-align: center;
+    border: 1px solid $gray-200;
+
+    h3 {
+        font-size: $font-size-lg;
+        font-weight: 600;
+        color: $gray-900;
+        margin: $spacing-md 0 $spacing-sm;
+    }
+
+    p {
+        font-size: $font-size-sm;
+        color: $gray-500;
+        line-height: 1.6;
+        margin-bottom: $spacing-lg;
+    }
+}
+
+.infoIcon {
+    width: 56px;
+    height: 56px;
+    background: $blue-50;
+    border-radius: $radius-lg;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    color: $primary-blue;
+
+    svg {
+        width: 28px;
+        height: 28px;
+    }
+}
+
+.popupActiveStatus {
+    display: inline-flex;
+    align-items: center;
+    gap: $spacing-xs;
+    padding: $spacing-xs $spacing-md;
+    background-color: rgba($success, 0.1);
+    border-radius: 9999px;
+    font-size: $font-size-xs;
+    font-weight: 500;
+    color: $green-700;
+    margin-bottom: $spacing-md;
+}
+
+.statusDotInline {
+    width: 8px;
+    height: 8px;
+    background-color: $success;
+    border-radius: 50%;
+    animation: pulse 1s ease-in-out infinite;
+}
+
+.infoList {
+    text-align: left;
+    margin: 0;
+    padding: 0 0 0 1.25rem;
+    font-size: $font-size-xs;
+    color: $gray-600;
+    line-height: 1.75;
+
+    li { margin-bottom: $spacing-xs; }
+}
+
+.quickStartButton {
+    display: inline-flex;
+    align-items: center;
+    gap: $spacing-xs;
+    margin-top: $spacing-lg;
+    padding: $spacing-sm $spacing-lg;
+    background-color: $success;
+    color: $white;
+    border: none;
+    border-radius: $radius-md;
+    font-size: $font-size-sm;
+    font-weight: 500;
+    cursor: pointer;
+    transition: all 0.2s ease;
+
+    &:hover {
+        background-color: $green-600;
+        transform: translateY(-1px);
+        box-shadow: 0 4px 12px rgba($success, 0.3);
+    }
+
+    svg {
+        width: 16px;
+        height: 16px;
+    }
+}
+
+// ─── Legacy compat (popupStatus, recordingDot, pausedDot) ───
+.popupStatus {
+    @extend .statusIndicator;
+    &:not(.recording):not(.paused):not(.stopped) {
+        background: rgba($success, 0.1);
+        color: $green-700;
+        border: 1px solid rgba($success, 0.3);
+    }
+}
+
+.recordingDot {
+    @extend .statusDot;
+    background-color: $success;
+}
+
+.pausedDot {
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background-color: $warning;
+}
+
+.popupUrl {
+    @extend .statusUrl;
+}
+
+// ─── Header compat (old headerRight, headerCenter) ───
+.headerRight {
+    display: flex;
+    gap: $spacing-sm;
+    align-items: center;
+}
+
+.headerCenter {
+    display: flex;
+    flex: 1;
+    align-items: center;
+    gap: $spacing-sm;
+    max-width: 900px;
+    flex-wrap: wrap;
+}

@@ -183,17 +183,32 @@ else
     echo "  [✗] scenario-recorder/page.tsx (파일 없음)"
 fi
 
-# 9b. Scenario Recorder SCSS 패치 (배너, 하이라이트 스타일 추가)
-SR_SCSS_PATCH="$PATCHES_DIR/scenario-recorder/ScenarioRecorder.patch.scss"
+# 9b. Scenario Recorder SCSS 전체 오버레이
+SR_SCSS_SRC="$PATCHES_DIR/scenario-recorder/ScenarioRecorder.module.scss"
 SR_SCSS_DST="$FRONTEND_DIR/src/app/scenario-recorder/ScenarioRecorder.module.scss"
-if [ -f "$SR_SCSS_PATCH" ] && [ -f "$SR_SCSS_DST" ]; then
-    if ! grep -q "Tauri MCP Patches" "$SR_SCSS_DST"; then
-        echo "  [✓] ScenarioRecorder.module.scss (patch appended)"
-        cat "$SR_SCSS_PATCH" >> "$SR_SCSS_DST"
-    else
-        echo "  [OK] ScenarioRecorder.module.scss (patch already applied)"
-    fi
+if [ -f "$SR_SCSS_SRC" ]; then
+    echo "  [✓] ScenarioRecorder.module.scss (full overlay)"
+    cp "$SR_SCSS_SRC" "$SR_SCSS_DST"
+else
+    echo "  [✗] ScenarioRecorder.module.scss (파일 없음)"
 fi
+
+# 9c. Scenario Recorder Agent Chat 컴포넌트 + 훅 오버레이
+echo "[PATCH] Scenario Recorder Agent Chat 파일 복사"
+for PATCH_FILE in \
+    "scenario-recorder/components/AgentChat.tsx" \
+    "scenario-recorder/components/AgentChat.module.scss" \
+    "scenario-recorder/hooks/useAgentScenarioBuilder.ts"; do
+    SRC="$PATCHES_DIR/$PATCH_FILE"
+    DST="$FRONTEND_DIR/src/app/$PATCH_FILE"
+    if [ -f "$SRC" ]; then
+        echo "  [✓] $PATCH_FILE"
+        mkdir -p "$(dirname "$DST")"
+        cp "$SRC" "$DST"
+    else
+        echo "  [✗] $PATCH_FILE (파일 없음)"
+    fi
+done
 
 # 10. Agent 도구 생태계 패치 (exec, fs, browser tools + Agent Chat UI)
 echo "[PATCH] Agent Tool Ecosystem 파일 복사"
