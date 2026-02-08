@@ -48,6 +48,7 @@ export interface UseAgentScenarioBuilderReturn {
     messages: ChatMessage[];
     actions: Partial<RecordedAction>[];
     isProcessing: boolean;
+    isValidating: boolean;
     isBrowserOpen: boolean;
     currentUrl: string | null;
     isWaitingForHuman: boolean;
@@ -56,6 +57,7 @@ export interface UseAgentScenarioBuilderReturn {
     closeBrowser: () => Promise<void>;
     clearChat: () => void;
     cleanupActions: () => void;
+    validateActions: () => Promise<void>;
     resumeFromHuman: (additionalMessage?: string) => Promise<void>;
     stopProcessing: () => void;
     pauseProcessing: () => void;
@@ -220,6 +222,7 @@ export function useAgentScenarioBuilder(options?: UseAgentScenarioBuilderOptions
     const [messages, setMessages] = useState<ChatMessage[]>([]);
     const [actions, setActions] = useState<Partial<RecordedAction>[]>([]);
     const [isProcessing, setIsProcessing] = useState(false);
+    const [isValidating, setIsValidating] = useState(false);
     const [isBrowserOpen, setIsBrowserOpen] = useState(false);
     const [currentUrl, setCurrentUrl] = useState<string | null>(null);
 
@@ -1377,7 +1380,7 @@ export function useAgentScenarioBuilder(options?: UseAgentScenarioBuilderOptions
                         const recorded: Partial<RecordedAction> = {
                             ...result.recordedAction,
                             action_id: `action_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`,
-                            selector_alternatives: [],
+                            selector_alternatives: result.recordedAction.selector_alternatives || [],
                             wait_after: 0,
                             only_if_confirmed: false,
                             in_loop: false,
@@ -1572,10 +1575,169 @@ export function useAgentScenarioBuilder(options?: UseAgentScenarioBuilderOptions
         interactionIdRef.current = `agent_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`;
     }, []);
 
+    // ─── 시나리오 검증 (LLM에게 액션 목록 전달하여 검토/수정) ───
+
+    const validateActions = useCallback(async () => {
+        if (isValidating || actions.length === 0) return;
+        setIsValidating(true);
+
+        try {
+            // 액션 목록을 간결한 형태로 직렬화
+            const actionsSummary = actions.map((a, i) => {
+                const parts = [`${i + 1}. [${a.type}]`];
+                if (a.selector) parts.push(`selector="${a.selector}"`);
+                if (a.url) parts.push(`url="${a.url}"`);
+                if (a.value) parts.push(`value="${a.value}"`);
+                if (a.element_tag) parts.push(`tag=${a.element_tag}`);
+                if (a.element_text) parts.push(`text="${a.element_text}"`);
+                return parts.join(' ');
+            }).join('\n');
+
+            const validatePrompt = `아래는 브라우저 자동화 시나리오의 액션 목록입니다. 검증하고 문제가 있으면 수정된 JSON을 반환하세요.
+
+## 현재 액션 목록
+${actionsSummary}
+
+## 검증 항목
+1. **중복 액션**: 같은 요소에 대한 연속 클릭, 불필요한 반복
+2. **잘못된 순서**: 로그인 전에 내부 페이지 접근 등
+3. **누락된 대기**: 페이지 전환 후 대기가 필요한 경우
+4. **불필요한 액션**: 시나리오 목적에 불필요한 탐색/클릭
+5. **셀렉터 문제**: 셀렉터가 비어있거나 유효하지 않은 경우
+
+## 응답 형식
+반드시 아래 JSON 형식으로만 응답하세요. 설명 텍스트 없이 JSON만:
+\`\`\`json
+{
+  "changes": [
+    {"action": "remove", "index": 5, "reason": "중복 클릭"},
+    {"action": "remove", "index": 2, "reason": "불필요한 액션"},
+    {"action": "modify", "index": 3, "field": "value", "newValue": "수정값", "reason": "오타 수정"},
+    {"action": "add_wait", "after_index": 4, "ms": 2000, "reason": "페이지 로드 대기"}
+  ],
+  "summary": "변경 사항 요약 (1-2문장)"
+}
+\`\`\`
+변경이 없으면: \`{"changes": [], "summary": "문제 없음"}\``;
+
+            // LLM 호출 (기존 callLLM과 동일한 워크플로우 사용)
+            const validateConversation: ChatMessage[] = [
+                {
+                    id: `msg_validate_${Date.now()}`,
+                    role: 'user',
+                    content: validatePrompt,
+                    timestamp: new Date(),
+                },
+            ];
+            const response = await callLLM(validateConversation);
+
+            // JSON 추출
+            const jsonMatch = response.match(/```json\s*([\s\S]*?)```/) || response.match(/\{[\s\S]*"changes"[\s\S]*\}/);
+            let parsed: { changes: any[]; summary: string };
+            try {
+                const jsonStr = jsonMatch ? (jsonMatch[1] || jsonMatch[0]) : response;
+                parsed = JSON.parse(jsonStr.trim());
+            } catch {
+                // JSON 파싱 실패 시 응답 그대로 표시
+                const msg: ChatMessage = {
+                    id: `msg_validate_result_${Date.now()}`,
+                    role: 'assistant',
+                    content: `검증 결과:\n${response}`,
+                    timestamp: new Date(),
+                };
+                conversationRef.current = [...conversationRef.current, msg];
+                setMessages([...conversationRef.current]);
+                return;
+            }
+
+            if (!parsed.changes || parsed.changes.length === 0) {
+                const msg: ChatMessage = {
+                    id: `msg_validate_ok_${Date.now()}`,
+                    role: 'assistant',
+                    content: `검증 완료: ${parsed.summary || '문제 없음'}`,
+                    timestamp: new Date(),
+                };
+                conversationRef.current = [...conversationRef.current, msg];
+                setMessages([...conversationRef.current]);
+                return;
+            }
+
+            // 변경 사항 적용
+            setActions(prev => {
+                let updated = [...prev];
+                const removeIndices = new Set<number>();
+                const addWaits: { afterIndex: number; ms: number }[] = [];
+
+                for (const change of parsed.changes) {
+                    const idx = (change.index ?? change.after_index ?? 0) - 1; // 1-based → 0-based
+
+                    if (change.action === 'remove' && idx >= 0 && idx < updated.length) {
+                        removeIndices.add(idx);
+                    } else if (change.action === 'modify' && idx >= 0 && idx < updated.length && change.field) {
+                        (updated[idx] as any)[change.field] = change.newValue;
+                    } else if (change.action === 'add_wait' && idx >= 0) {
+                        addWaits.push({ afterIndex: idx, ms: change.ms || 2000 });
+                    }
+                }
+
+                // 삭제 적용 (역순)
+                updated = updated.filter((_, i) => !removeIndices.has(i));
+
+                // wait 추가 (역순으로 삽입하여 인덱스 밀림 방지)
+                addWaits.sort((a, b) => b.afterIndex - a.afterIndex);
+                for (const w of addWaits) {
+                    const insertAt = Math.min(w.afterIndex + 1, updated.length);
+                    updated.splice(insertAt, 0, {
+                        action_id: `action_${Date.now()}_wait_${Math.random().toString(36).substr(2, 5)}`,
+                        type: 'wait',
+                        value: String(w.ms),
+                        timestamp: new Date().toISOString(),
+                        selector_alternatives: [],
+                        wait_after: 0,
+                        only_if_confirmed: false,
+                        in_loop: false,
+                    });
+                }
+
+                console.log(`[AgentBuilder] Validate: ${prev.length} → ${updated.length} actions (${parsed.changes.length} changes)`);
+                return updated;
+            });
+
+            // 검증 결과 채팅에 표시
+            const changeDesc = parsed.changes.map(c => {
+                if (c.action === 'remove') return `- 삭제 #${c.index}: ${c.reason}`;
+                if (c.action === 'modify') return `- 수정 #${c.index} ${c.field}: ${c.reason}`;
+                if (c.action === 'add_wait') return `- 대기 추가 (${c.ms}ms) #${c.after_index} 이후: ${c.reason}`;
+                return `- ${c.action}: ${c.reason || ''}`;
+            }).join('\n');
+
+            const resultMsg: ChatMessage = {
+                id: `msg_validate_done_${Date.now()}`,
+                role: 'assistant',
+                content: `검증 완료 (${parsed.changes.length}건 수정):\n${changeDesc}\n\n${parsed.summary || ''}`,
+                timestamp: new Date(),
+            };
+            conversationRef.current = [...conversationRef.current, resultMsg];
+            setMessages([...conversationRef.current]);
+        } catch (error) {
+            const errMsg: ChatMessage = {
+                id: `msg_validate_err_${Date.now()}`,
+                role: 'system',
+                content: `검증 오류: ${error instanceof Error ? error.message : String(error)}`,
+                timestamp: new Date(),
+            };
+            conversationRef.current = [...conversationRef.current, errMsg];
+            setMessages([...conversationRef.current]);
+        } finally {
+            setIsValidating(false);
+        }
+    }, [isValidating, actions, callLLM]);
+
     return {
         messages,
         actions,
         isProcessing,
+        isValidating,
         isBrowserOpen,
         currentUrl,
         isWaitingForHuman,
@@ -1584,6 +1746,7 @@ export function useAgentScenarioBuilder(options?: UseAgentScenarioBuilderOptions
         closeBrowser,
         clearChat,
         cleanupActions,
+        validateActions,
         resumeFromHuman,
         stopProcessing,
         pauseProcessing,

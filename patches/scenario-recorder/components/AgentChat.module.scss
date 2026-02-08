@@ -58,15 +58,31 @@
     color: $gray-500;
     transition: all 0.15s ease;
 
-    &:hover {
+    &:hover:not(:disabled) {
         background: $gray-50;
         color: $gray-700;
         border-color: $gray-300;
     }
 
+    &:disabled {
+        opacity: 0.4;
+        cursor: not-allowed;
+    }
+
     svg {
         width: 14px;
         height: 14px;
+    }
+}
+
+.validateBtn {
+    color: $green-600;
+    border-color: rgba($green-600, 0.3);
+
+    &:hover:not(:disabled) {
+        background: rgba($green-600, 0.05);
+        color: $green-700;
+        border-color: $green-400;
     }
 }
 

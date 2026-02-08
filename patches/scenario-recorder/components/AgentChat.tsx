@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useState, useRef, useEffect } from 'react';
-import { FiSend, FiGlobe, FiX, FiTrash2, FiRefreshCw, FiCpu, FiUser, FiCheck, FiSquare, FiPause } from 'react-icons/fi';
+import { FiSend, FiGlobe, FiX, FiTrash2, FiRefreshCw, FiCpu, FiUser, FiCheck, FiSquare, FiPause, FiCheckCircle } from 'react-icons/fi';
 import { useAgentScenarioBuilder, type ChatMessage } from '../hooks/useAgentScenarioBuilder';
 import { apiClient } from '@/app/_common/api/helper/apiClient';
 import { API_BASE_URL } from '@/app/config';
@@ -33,6 +33,7 @@ const AgentChat: React.FC<AgentChatProps> = ({ onActionsChange, onUrlChange }) =
         messages,
         actions,
         isProcessing,
+        isValidating,
         isBrowserOpen,
         currentUrl,
         isWaitingForHuman,
@@ -40,6 +41,7 @@ const AgentChat: React.FC<AgentChatProps> = ({ onActionsChange, onUrlChange }) =
         startBrowser,
         closeBrowser,
         clearChat,
+        validateActions,
         resumeFromHuman,
         stopProcessing,
         pauseProcessing,
@@ -305,6 +307,16 @@ const AgentChat: React.FC<AgentChatProps> = ({ onActionsChange, onUrlChange }) =
                         <span className={styles.urlBadge} title={currentUrl}>
                             {currentUrl}
                         </span>
+                    )}
+                    {actions.length > 0 && (
+                        <button
+                            className={`${styles.smallBtn} ${styles.validateBtn}`}
+                            onClick={validateActions}
+                            disabled={isValidating || isProcessing}
+                            title={`시나리오 검증 (${actions.length}개 액션)`}
+                        >
+                            {isValidating ? <FiRefreshCw className={styles.spinning} /> : <FiCheckCircle />}
+                        </button>
                     )}
                     <button
                         className={styles.smallBtn}
