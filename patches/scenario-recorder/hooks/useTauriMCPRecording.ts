@@ -360,8 +360,13 @@ export function useTauriMCPRecording(
                             onAction?.({
                                 action_id: `action_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`,
                                 type: a.type === 'input' ? 'type' : a.type === 'keypress' ? 'press_key' : a.type,
-                                selector: a.selector,
-                                selector_alternatives: a.selectorAlternatives || [],
+                                selector: a.selector || '',
+                                selector_alternatives: (a.selectorAlternatives || []).map((s: any) => ({
+                                    selector: s.selector || '',
+                                    type: s.type || 'css',
+                                    confidence: typeof s.confidence === 'number' ? s.confidence : 0.5,
+                                    ...(s.description ? { description: s.description } : {}),
+                                })),
                                 value: a.value,
                                 value_type: 'literal',
                                 timestamp: new Date(a.timestamp).toISOString(),
@@ -369,6 +374,7 @@ export function useTauriMCPRecording(
                                 element_text: a.metadata?.text,
                                 wait_after: 0,
                                 only_if_confirmed: false,
+                                in_loop: false,
                             });
                         } else if (event.type === 'navigate' && event.url) {
                             console.log(`[TauriMCPRecording] Navigate: ${event.url}`);
@@ -378,6 +384,8 @@ export function useTauriMCPRecording(
                                 action_id: `action_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`,
                                 type: 'navigate',
                                 selector: '',
+                                selector_alternatives: [],
+                                url: event.url,
                                 value: event.url,
                                 value_type: 'literal',
                                 timestamp: new Date().toISOString(),
@@ -385,6 +393,7 @@ export function useTauriMCPRecording(
                                 element_text: event.url,
                                 wait_after: 0,
                                 only_if_confirmed: false,
+                                in_loop: false,
                             });
                         }
                     }

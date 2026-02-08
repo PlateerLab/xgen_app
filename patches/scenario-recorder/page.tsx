@@ -430,6 +430,33 @@ const ScenarioRecorderPage: React.FC = () => {
         setIsLoading(true);
         try {
             const isLocalMode = recordingMode === 'popup' || recordingMode === 'tauri-mcp';
+            // 백엔드 pydantic 검증을 위해 모든 필수 필드 보장
+            const sanitizedActions = actions.map((a) => ({
+                action_id: a.action_id,
+                type: a.type,
+                timestamp: a.timestamp || new Date().toISOString(),
+                selector: a.selector || '',
+                selector_alternatives: (a.selector_alternatives || []).map((s) => ({
+                    selector: s.selector || '',
+                    type: s.type || 'css',
+                    confidence: typeof s.confidence === 'number' ? s.confidence : 0.5,
+                    ...(s.description ? { description: s.description } : {}),
+                })),
+                value: a.value || '',
+                value_type: a.value_type || 'literal',
+                ...(a.value_key ? { value_key: a.value_key } : {}),
+                ...(a.env_var ? { env_var: a.env_var } : {}),
+                ...(a.type === 'navigate' ? { url: a.url || a.value || '' } : {}),
+                wait_after: a.wait_after ?? 0,
+                ...(a.wait_for_selector ? { wait_for_selector: a.wait_for_selector } : {}),
+                only_if_confirmed: a.only_if_confirmed ?? false,
+                in_loop: a.in_loop ?? false,
+                ...(a.element_tag ? { element_tag: a.element_tag } : {}),
+                ...(a.element_text ? { element_text: a.element_text } : {}),
+                ...(a.screenshot_before ? { screenshot_before: a.screenshot_before } : {}),
+                ...(a.name ? { name: a.name } : {}),
+                ...(a.description ? { description: a.description } : {}),
+            }));
             const scenarioData = isLocalMode ? {
                 name,
                 description,
@@ -447,7 +474,7 @@ const ScenarioRecorderPage: React.FC = () => {
                         phase_id: `phase_${Date.now()}`,
                         name: 'Main',
                         type: 'custom' as const,
-                        actions: actions,
+                        actions: sanitizedActions,
                         loop: false,
                         require_user_confirmation: false,
                     }],
@@ -470,13 +497,17 @@ const ScenarioRecorderPage: React.FC = () => {
                 tags,
             };
 
+            console.log('[ScenarioRecorder] Saving scenario:', JSON.stringify(scenarioData, null, 2));
             const response = await saveScenario(scenarioData);
+            console.log('[ScenarioRecorder] Save response:', response);
 
             if (response.success) {
                 setShowSaveModal(false);
                 loadScenarios();
                 setActivePanel('scenarios');
+                setShowStopBanner(false);
             } else {
+                console.error('[ScenarioRecorder] Save failed:', response);
                 setError(response.message || 'Failed to save scenario');
             }
         } catch (err) {
