@@ -64,7 +64,7 @@ export interface UseAgentScenarioBuilderReturn {
 // ─── Constants ───
 
 const ACTION_REGEX = /<action>([\s\S]*?)<\/action>/g;
-const MAX_ROUNDS = 15;
+const MAX_ROUNDS = 50;
 const NEED_HELP_MARKER = '[NEED_HELP]';
 
 // ─── Human-in-the-loop: 경량 캡처 스크립트 ───
