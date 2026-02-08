@@ -425,7 +425,7 @@ export function useTauriMCPRecording(
                             console.log(`[DEBUG][collectActions] Processing action: raw_type=${a.type} → mapped_type=${mappedType}, selector=${a.selector || '(none)'}, value=${a.value || '(none)'}, metadata=`, a.metadata);
                             onAction?.({
                                 action_id: `action_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`,
-                                type: a.type === 'input' ? 'type' : a.type === 'keypress' ? 'press_key' : a.type,
+                                type: mappedType,
                                 selector: a.selector || '',
                                 selector_alternatives: (a.selectorAlternatives || []).map((s: any) => ({
                                     selector: s.selector || '',
@@ -534,20 +534,54 @@ export function useTauriMCPRecording(
                 return JSON.stringify({ switched: false, tabCount: pages.length });
             }`;
             const result = await browserManager.runCode(code);
+            console.log('[TauriMCPRecording] Tab check raw result:', JSON.stringify(result).substring(0, 300));
             if (result.success && result.data) {
-                const dataStr = typeof result.data === 'string' ? result.data : '';
-                // runCode 결과에서 ### Result 이후 JSON 추출
-                const jsonMatch = dataStr.match(/\{[^}]+\}/);
-                if (jsonMatch) {
-                    const parsed = JSON.parse(jsonMatch[0]);
-                    if (parsed.switched) {
-                        console.log(`[TauriMCPRecording] Switched to new tab: ${parsed.url} (${parsed.tabCount} tabs)`);
-                        lastUrlRef.current = parsed.url;
-                        setCurrentUrl(parsed.url);
-                        // 새 탭에 캡처 스크립트 주입
-                        await injectCaptureScript();
-                        return true;
+                let dataStr = typeof result.data === 'string' ? result.data : '';
+
+                // browser_run_code는 escaped JSON 문자열을 반환할 수 있음
+                // 예: "\"{ \\\"switched\\\": true, ... }\""  또는  "{\"switched\":true,...}"
+                // 먼저 외부 따옴표 제거 시도
+                if (dataStr.startsWith('"') && dataStr.endsWith('"')) {
+                    try {
+                        dataStr = JSON.parse(dataStr);
+                    } catch (_) {
+                        // parse 실패 시 원본 사용
                     }
+                }
+
+                // 이제 JSON 오브젝트 파싱 시도
+                let parsed: any = null;
+                try {
+                    parsed = JSON.parse(dataStr);
+                } catch (_) {
+                    // 중첩 escaped 문자열일 수 있음 — 한 번 더 시도
+                    if (typeof dataStr === 'string' && dataStr.startsWith('{')) {
+                        try {
+                            parsed = JSON.parse(dataStr.replace(/\\"/g, '"'));
+                        } catch (_2) {}
+                    }
+                    // 여전히 실패 시 regex로 switched/url/tabCount 직접 추출
+                    if (!parsed) {
+                        const switchedMatch = dataStr.match(/switched["\s:]+(\w+)/);
+                        const urlMatch = dataStr.match(/url["\s:]+["']([^"']+)["']/);
+                        const tabCountMatch = dataStr.match(/tabCount["\s:]+(\d+)/);
+                        if (switchedMatch) {
+                            parsed = {
+                                switched: switchedMatch[1] === 'true',
+                                url: urlMatch ? urlMatch[1] : '',
+                                tabCount: tabCountMatch ? parseInt(tabCountMatch[1]) : 0,
+                            };
+                        }
+                    }
+                }
+
+                if (parsed?.switched) {
+                    console.log(`[TauriMCPRecording] Switched to new tab: ${parsed.url} (${parsed.tabCount} tabs)`);
+                    lastUrlRef.current = parsed.url;
+                    setCurrentUrl(parsed.url);
+                    // 새 탭에 캡처 스크립트 주입
+                    await injectCaptureScript();
+                    return true;
                 }
             }
         } catch (err) {
