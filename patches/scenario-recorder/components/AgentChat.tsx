@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useState, useRef, useEffect } from 'react';
-import { FiSend, FiGlobe, FiX, FiTrash2, FiRefreshCw, FiCpu, FiUser, FiCheck, FiSquare } from 'react-icons/fi';
+import { FiSend, FiGlobe, FiX, FiTrash2, FiRefreshCw, FiCpu, FiUser, FiCheck, FiSquare, FiPause, FiCheckCircle, FiRepeat } from 'react-icons/fi';
 import { useAgentScenarioBuilder, type ChatMessage } from '../hooks/useAgentScenarioBuilder';
 import { apiClient } from '@/app/_common/api/helper/apiClient';
 import { API_BASE_URL } from '@/app/config';
@@ -33,6 +33,8 @@ const AgentChat: React.FC<AgentChatProps> = ({ onActionsChange, onUrlChange }) =
         messages,
         actions,
         isProcessing,
+        isValidating,
+        isConvertingLoop,
         isBrowserOpen,
         currentUrl,
         isWaitingForHuman,
@@ -40,8 +42,11 @@ const AgentChat: React.FC<AgentChatProps> = ({ onActionsChange, onUrlChange }) =
         startBrowser,
         closeBrowser,
         clearChat,
+        validateActions,
+        convertToExcelLoop,
         resumeFromHuman,
         stopProcessing,
+        pauseProcessing,
     } = useAgentScenarioBuilder({ workflowId });
 
     const [inputValue, setInputValue] = useState('');
@@ -305,6 +310,26 @@ const AgentChat: React.FC<AgentChatProps> = ({ onActionsChange, onUrlChange }) =
                             {currentUrl}
                         </span>
                     )}
+                    {actions.length > 0 && (
+                        <>
+                            <button
+                                className={`${styles.smallBtn} ${styles.validateBtn}`}
+                                onClick={validateActions}
+                                disabled={isValidating || isConvertingLoop || isProcessing}
+                                title={`시나리오 검증 (${actions.length}개 액션)`}
+                            >
+                                {isValidating ? <FiRefreshCw className={styles.spinning} /> : <FiCheckCircle />}
+                            </button>
+                            <button
+                                className={`${styles.smallBtn} ${styles.excelLoopBtn}`}
+                                onClick={() => convertToExcelLoop()}
+                                disabled={isConvertingLoop || isValidating || isProcessing}
+                                title="엑셀 루프 변환"
+                            >
+                                {isConvertingLoop ? <FiRefreshCw className={styles.spinning} /> : <FiRepeat />}
+                            </button>
+                        </>
+                    )}
                     <button
                         className={styles.smallBtn}
                         onClick={clearChat}
@@ -380,13 +405,22 @@ const AgentChat: React.FC<AgentChatProps> = ({ onActionsChange, onUrlChange }) =
                     rows={1}
                 />
                 {isProcessing && !isWaitingForHuman ? (
-                    <button
-                        className={styles.stopBtn}
-                        onClick={stopProcessing}
-                        title="처리 중지"
-                    >
-                        <FiSquare />
-                    </button>
+                    <>
+                        <button
+                            className={styles.pauseBtn}
+                            onClick={pauseProcessing}
+                            title="일시정지 (직접 조작)"
+                        >
+                            <FiPause />
+                        </button>
+                        <button
+                            className={styles.stopBtn}
+                            onClick={stopProcessing}
+                            title="완전 중지"
+                        >
+                            <FiSquare />
+                        </button>
+                    </>
                 ) : (
                     <button
                         className={isWaitingForHuman ? styles.resumeBtn : styles.sendBtn}
