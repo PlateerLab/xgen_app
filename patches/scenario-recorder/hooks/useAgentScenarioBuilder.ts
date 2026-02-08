@@ -424,7 +424,7 @@ export function useAgentScenarioBuilder(options?: UseAgentScenarioBuilderOptions
 
                     recordedAction = {
                         type: 'click',
-                        selector: `[ref=${ref}]`,
+                        selector: elementDesc,
                         value: elementDesc,
                         timestamp,
                     };
@@ -446,7 +446,7 @@ export function useAgentScenarioBuilder(options?: UseAgentScenarioBuilderOptions
                     });
                     recordedAction = {
                         type: 'type',
-                        selector: `[ref=${ref}]`,
+                        selector: elementDesc,
                         value: text,
                         value_type: 'literal',
                         timestamp,
@@ -466,7 +466,7 @@ export function useAgentScenarioBuilder(options?: UseAgentScenarioBuilderOptions
                     result = await browserManager.typeByRef(ref, text, { element: elementDesc });
                     recordedAction = {
                         type: 'type',
-                        selector: `[ref=${ref}]`,
+                        selector: elementDesc,
                         value: text,
                         value_type: 'literal',
                         timestamp,
@@ -501,7 +501,7 @@ export function useAgentScenarioBuilder(options?: UseAgentScenarioBuilderOptions
                     result = await browserManager.selectByRef(ref, values, elementDesc);
                     recordedAction = {
                         type: 'select',
-                        selector: `[ref=${ref}]`,
+                        selector: elementDesc,
                         value: values.join(', '),
                         timestamp,
                     };
@@ -518,7 +518,8 @@ export function useAgentScenarioBuilder(options?: UseAgentScenarioBuilderOptions
                     result = await browserManager.hoverByRef(ref, elementDesc);
                     recordedAction = {
                         type: 'hover',
-                        selector: `[ref=${ref}]`,
+                        selector: elementDesc,
+                        value: elementDesc,
                         timestamp,
                     };
                     return {

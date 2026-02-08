@@ -116,6 +116,64 @@ const AgentChat: React.FC<AgentChatProps> = ({ onActionsChange, onUrlChange }) =
         await startBrowser(url);
     };
 
+    /** Clean tool output for compact UI display */
+    const cleanToolContent = (content: string): string => {
+        const lines = content.split('\n');
+        const summaries: string[] = [];
+        let skipUntilNextTool = false;
+
+        for (const line of lines) {
+            const trimmed = line.trim();
+            if (!trimmed) continue;
+
+            const toolMatch = trimmed.match(/^\[(\w+)\]\s*(.*)/);
+            if (toolMatch) {
+                const [, tool, rest] = toolMatch;
+                skipUntilNextTool = false;
+
+                if (tool === 'snapshot') {
+                    summaries.push('snapshot: 페이지 구조 확인 완료');
+                    skipUntilNextTool = true;
+                    continue;
+                }
+                if (tool === 'screenshot') {
+                    summaries.push('screenshot: 화면 캡처 완료');
+                    continue;
+                }
+
+                // Clean ref markers and trailing metadata
+                const clean = rest
+                    .replace(/\s*\[ref=\w+\]/g, '')
+                    .replace(/\s*\|\s*Current page:.*$/g, '')
+                    .replace(/\s*\(\d+ popup tab.*?\)/g, '')
+                    .trim();
+                if (clean) summaries.push(`${tool}: ${clean}`);
+                continue;
+            }
+
+            if (skipUntilNextTool) continue;
+            if (trimmed.startsWith('###') || trimmed.startsWith('[Open tabs]') || trimmed.startsWith('[Current page]')) continue;
+        }
+
+        return summaries.join('\n') || content.substring(0, 200);
+    };
+
+    /** Human-readable action badge label */
+    const getActionLabel = (a: Partial<RecordedAction>): string => {
+        const target = (a.selector || '').substring(0, 25);
+        const val = a.value || '';
+        switch (a.type) {
+            case 'click': return `클릭: ${target || val}`.trim();
+            case 'type': return `입력: "${val.substring(0, 15)}"`;
+            case 'select': return `선택: "${val.substring(0, 15)}"`;
+            case 'hover': return `호버: ${target || val}`.trim();
+            case 'navigate': return `이동: ${(a.url || val).substring(0, 25)}`;
+            case 'press_key': return `키: ${val}`;
+            case 'wait': return `대기: ${val}ms`;
+            default: return a.type || '';
+        }
+    };
+
     const renderMessage = (msg: ChatMessage) => {
         if (msg.isLoading) {
             return (
@@ -129,14 +187,26 @@ const AgentChat: React.FC<AgentChatProps> = ({ onActionsChange, onUrlChange }) =
 
         const roleClass = styles[msg.role] || '';
 
+        // Tool messages: show cleaned compact output
+        if (msg.role === 'tool') {
+            return (
+                <div key={msg.id} className={`${styles.message} ${styles.tool}`}>
+                    {cleanToolContent(msg.content)}
+                </div>
+            );
+        }
+
+        // Assistant messages with actions: skip placeholder text
+        const showContent = msg.content && msg.content !== '(액션 실행 중...)';
+
         return (
             <div key={msg.id} className={`${styles.message} ${roleClass}`}>
-                <div>{msg.content}</div>
+                {showContent && <div>{msg.content}</div>}
                 {msg.actions && msg.actions.length > 0 && (
                     <div className={styles.actionBadges}>
                         {msg.actions.map((a, i) => (
                             <span key={i} className={styles.actionBadge}>
-                                {a.type}{a.selector ? ` ${a.selector.substring(0, 30)}` : ''}
+                                {getActionLabel(a)}
                             </span>
                         ))}
                     </div>
