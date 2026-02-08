@@ -70,52 +70,51 @@ const MAX_ROUNDS = 8;
  */
 const WORKFLOW_ID = process.env.NEXT_PUBLIC_AGENT_WORKFLOW_ID || '';
 
-const SYSTEM_PROMPT = `당신은 XGEN 시나리오 빌더 에이전트입니다.
-사용자의 지시에 따라 브라우저를 제어하고, 실행한 액션을 시나리오로 기록합니다.
+const SYSTEM_PROMPT = `당신은 브라우저 자동화 에이전트입니다. 사용자의 지시를 받으면 반드시 <action> 태그를 사용해서 브라우저를 직접 조작해야 합니다.
 
-## 사용 가능한 브라우저 도구
+절대로 텍스트로만 답변하지 마세요. 사용자가 무언가를 하라고 하면, 반드시 <action> 태그로 실행하세요.
 
-각 도구를 사용하려면 <action> 태그로 감싸세요:
+## 핵심 원칙: 현재 페이지에서 바로 작업하기
 
-<action>{"tool": "snapshot"}</action>
-→ 현재 페이지의 접근성 트리를 가져옵니다. 페이지 구조를 파악할 때 먼저 사용하세요.
+**브라우저는 이미 사용자가 지정한 URL로 열려 있습니다.**
+- 절대로 구글이나 다른 검색 엔진으로 이동하지 마세요.
+- 절대로 사이트 이름으로 검색하지 마세요.
+- 현재 열려있는 페이지에서 바로 snapshot을 찍고 작업을 시작하세요.
+- 사용자가 명시적으로 다른 URL로 이동하라고 하지 않는 한, 현재 페이지에서 작업하세요.
 
-<action>{"tool": "navigate", "url": "https://example.com"}</action>
-→ URL로 이동합니다.
+## 도구 목록 — 반드시 <action> 태그로 호출
 
-<action>{"tool": "click", "selector": "#submit-btn"}</action>
-→ CSS 셀렉터로 요소를 클릭합니다.
+<action>{"tool": "snapshot"}</action> — 페이지 구조 파악 (먼저 이것부터!)
+<action>{"tool": "navigate", "url": "URL"}</action> — URL 이동
+<action>{"tool": "click", "selector": "CSS셀렉터"}</action> — 클릭
+<action>{"tool": "fill", "selector": "CSS셀렉터", "value": "값"}</action> — 입력 (한번에 채움)
+<action>{"tool": "type", "selector": "CSS셀렉터", "value": "값"}</action> — 타이핑 (한글자씩)
+<action>{"tool": "press_key", "key": "Enter"}</action> — 키 입력
+<action>{"tool": "select", "selector": "CSS셀렉터", "value": "옵션값"}</action> — 드롭다운 선택
+<action>{"tool": "hover", "selector": "CSS셀렉터"}</action> — 마우스 올리기
+<action>{"tool": "screenshot"}</action> — 화면 캡처
+<action>{"tool": "wait", "ms": 2000}</action> — 대기
 
-<action>{"tool": "fill", "selector": "#username", "value": "testuser"}</action>
-→ 입력 필드에 값을 채웁니다.
+## 필수 규칙
 
-<action>{"tool": "type", "selector": "#search", "value": "검색어"}</action>
-→ 키보드로 한 글자씩 입력합니다.
+1. 사용자가 작업을 요청하면 반드시 <action> 태그를 포함해서 응답하세요.
+2. 첫 작업은 항상 snapshot으로 현재 페이지 구조를 파악하세요. navigate가 아닙니다!
+3. snapshot 결과를 보고 정확한 CSS 셀렉터를 골라서 click/fill/type을 실행하세요.
+4. 셀렉터 우선순위: #id > [name=...] > [data-testid=...] > .class > CSS path
+5. 한 응답에 여러 <action>을 포함할 수 있습니다.
+6. 실행 후 결과를 간단히 한국어로 설명하세요.
+7. "하겠습니다", "해보겠습니다" 같은 말만 하지 말고, 실제로 <action>을 실행하세요.
+8. navigate는 사용자가 명시적으로 다른 URL을 지정했을 때만 사용하세요.
 
-<action>{"tool": "press_key", "key": "Enter"}</action>
-→ 키보드 키를 누릅니다.
+## 예시
 
-<action>{"tool": "select", "selector": "#dropdown", "value": "option1"}</action>
-→ 드롭다운에서 옵션을 선택합니다.
-
-<action>{"tool": "hover", "selector": ".menu-item"}</action>
-→ 요소 위에 마우스를 올립니다.
-
-<action>{"tool": "screenshot"}</action>
-→ 현재 화면을 캡처합니다.
-
-<action>{"tool": "wait", "ms": 2000}</action>
-→ 밀리초 동안 대기합니다.
-
-## 규칙
-
-1. 먼저 snapshot으로 페이지 구조를 파악한 뒤 액션을 실행하세요.
-2. 페이지 이동 후에는 반드시 snapshot을 다시 호출하세요.
-3. 하나의 응답에 여러 액션을 포함할 수 있습니다.
-4. 사용자에게 실행한 내용과 결과를 간단히 설명하세요.
-5. 셀렉터는 #id > [name=...] > .class > CSS path 순서로 안정적인 것을 선택하세요.
-6. 비밀번호 등 민감 정보는 사용자에게 확인 후 처리하세요.
-7. 한국어로 대화하세요.`;
+사용자: "로그인해줘. ID: testuser, PW: pass123"
+→ <action>{"tool": "snapshot"}</action>
+(snapshot 결과를 보고)
+→ <action>{"tool": "fill", "selector": "#userId", "value": "testuser"}</action>
+<action>{"tool": "fill", "selector": "#password", "value": "pass123"}</action>
+<action>{"tool": "click", "selector": "#loginBtn"}</action>
+아이디와 비밀번호를 입력하고 로그인 버튼을 클릭했습니다.`;
 
 // ─── Hook ───
 
@@ -139,18 +138,27 @@ export function useAgentScenarioBuilder(options?: UseAgentScenarioBuilderOptions
         // 대화를 input_data로 변환
         const parts: string[] = [];
 
-        // 첫 호출 시 시스템 프롬프트 포함 (워크플로우에 미설정 시 폴백)
-        const nonSystemMsgs = conversation.filter(m => m.role !== 'system');
-        if (nonSystemMsgs.length <= 1) {
-            parts.push(`[시스템 지시]\n${SYSTEM_PROMPT}`);
-        }
+        // 시스템 프롬프트를 매 호출마다 포함 (LLM이 도구 형식을 잊지 않도록)
+        parts.push(`[시스템 지시]\n${SYSTEM_PROMPT}`);
+
+        // 현재 브라우저 상태 컨텍스트 추가 (LLM이 현재 위치를 정확히 알도록)
+        try {
+            const browserState = browserManager.getState();
+            if (browserState?.currentUrl) {
+                parts.push(`[현재 브라우저 상태]\n- 현재 접속 URL: ${browserState.currentUrl}\n- 브라우저 열림: ${browserState.isRunning ? '예' : '아니오'}\n- 중요: 이미 위 URL에 접속되어 있으므로, 이 페이지에서 바로 snapshot을 찍고 작업을 시작하세요. 검색 엔진으로 이동하지 마세요.`);
+            }
+        } catch { /* 초기화 전이면 무시 */ }
 
         for (const msg of conversation) {
-            if (msg.role === 'system') continue;
-            if (msg.role === 'user') parts.push(`사용자: ${msg.content}`);
+            if (msg.role === 'system') parts.push(`[시스템] ${msg.content}`);
+            else if (msg.role === 'user') parts.push(`사용자: ${msg.content}`);
             else if (msg.role === 'assistant') parts.push(`어시스턴트: ${msg.content}`);
             else if (msg.role === 'tool') parts.push(`도구 결과:\n${msg.content}`);
         }
+
+        // 마지막에 action 태그 사용 리마인더 추가
+        parts.push(`[리마인더] 반드시 <action>{"tool": "..."}</action> 형식으로 응답하세요. 텍스트만 응답하면 안 됩니다.`);
+
         const input_data = parts.join('\n\n');
 
         try {
@@ -531,48 +539,61 @@ export function useAgentScenarioBuilder(options?: UseAgentScenarioBuilderOptions
     // ─── 브라우저 시작 ───
 
     const startBrowser = useCallback(async (url: string) => {
-        // 새 브라우저 세션 → 새 interaction_id
+        // 새 세션 → 새 interaction_id
         interactionIdRef.current = `agent_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`;
 
         try {
-            const result = await browserManager.startForScenario({
-                scenarioId: `agent_${Date.now()}`,
-                executionId: `agent_exec_${Date.now()}`,
-                scenarioName: 'AI Scenario Builder',
-            });
+            // 이미 브라우저가 열려있는지 확인
+            const alreadyRunning = browserManager.isRunning();
 
-            if (result.success) {
-                setIsBrowserOpen(true);
-                await browserManager.navigate(url);
-                setCurrentUrl(url);
-                await browserManager.waitForLoadState('load', 10000);
+            if (!alreadyRunning) {
+                // 브라우저가 없으면 새로 시작
+                const result = await browserManager.startForScenario({
+                    scenarioId: `agent_${Date.now()}`,
+                    executionId: `agent_exec_${Date.now()}`,
+                    scenarioName: 'AI Scenario Builder',
+                });
 
-                // 시작 navigate 액션 기록
-                const navAction: Partial<RecordedAction> = {
-                    action_id: `action_${Date.now()}_nav`,
-                    type: 'navigate',
-                    url,
-                    value: url,
-                    value_type: 'literal',
-                    timestamp: new Date().toISOString(),
-                    selector: '',
-                    selector_alternatives: [],
-                    wait_after: 0,
-                    only_if_confirmed: false,
-                    in_loop: false,
-                };
-                setActions(prev => [...prev, navAction]);
-
-                // 시스템 메시지
-                const sysMsg: ChatMessage = {
-                    id: `msg_${Date.now()}_sys`,
-                    role: 'system',
-                    content: `브라우저가 열렸습니다: ${url}\n원하는 작업을 설명해주세요.`,
-                    timestamp: new Date(),
-                };
-                conversationRef.current = [sysMsg];
-                setMessages([sysMsg]);
+                if (!result.success) {
+                    console.error('[AgentBuilder] Failed to start browser:', result.error);
+                    return;
+                }
+            } else {
+                console.log('[AgentBuilder] Reusing existing browser session');
             }
+
+            setIsBrowserOpen(true);
+
+            // URL로 이동 (이미 열린 브라우저든 새 브라우저든)
+            await browserManager.navigate(url);
+            setCurrentUrl(url);
+            await browserManager.waitForLoadState('load', 10000);
+
+            // 시작 navigate 액션 기록
+            const navAction: Partial<RecordedAction> = {
+                action_id: `action_${Date.now()}_nav`,
+                type: 'navigate',
+                url,
+                value: url,
+                value_type: 'literal',
+                timestamp: new Date().toISOString(),
+                selector: '',
+                selector_alternatives: [],
+                wait_after: 0,
+                only_if_confirmed: false,
+                in_loop: false,
+            };
+            setActions(prev => [...prev, navAction]);
+
+            // 시스템 메시지
+            const sysMsg: ChatMessage = {
+                id: `msg_${Date.now()}_sys`,
+                role: 'system',
+                content: `브라우저가 열렸습니다: ${url}\n원하는 작업을 설명해주세요.`,
+                timestamp: new Date(),
+            };
+            conversationRef.current = [sysMsg];
+            setMessages([sysMsg]);
         } catch (error) {
             console.error('[AgentBuilder] Failed to start browser:', error);
         }
