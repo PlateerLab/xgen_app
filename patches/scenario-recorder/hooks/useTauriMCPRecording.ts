@@ -359,7 +359,7 @@ export function useTauriMCPRecording(
                             console.log(`[TauriMCPRecording] Action: ${a.type} ${a.selector || ''} ${a.value || ''}`);
                             onAction?.({
                                 action_id: `action_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`,
-                                type: a.type === 'input' ? 'type' : a.type,
+                                type: a.type === 'input' ? 'type' : a.type === 'keypress' ? 'press_key' : a.type,
                                 selector: a.selector,
                                 selector_alternatives: a.selectorAlternatives || [],
                                 value: a.value,
