@@ -44,6 +44,7 @@ const AgentChat: React.FC<AgentChatProps> = ({ onActionsChange, onUrlChange }) =
     const [inputValue, setInputValue] = useState('');
     const [startUrl, setStartUrl] = useState('');
     const messagesEndRef = useRef<HTMLDivElement>(null);
+    const textareaRef = useRef<HTMLTextAreaElement>(null);
 
     // 워크플로우 목록 로드 (apiClient로 인증 처리)
     const loadWorkflows = async () => {
@@ -96,6 +97,8 @@ const AgentChat: React.FC<AgentChatProps> = ({ onActionsChange, onUrlChange }) =
         const msg = inputValue.trim();
         if (!msg || isProcessing) return;
         setInputValue('');
+        // textarea 높이 리셋
+        if (textareaRef.current) textareaRef.current.style.height = 'auto';
         await sendMessage(msg);
     };
 
@@ -323,10 +326,17 @@ const AgentChat: React.FC<AgentChatProps> = ({ onActionsChange, onUrlChange }) =
 
             <div className={styles.inputArea}>
                 <textarea
+                    ref={textareaRef}
                     className={styles.input}
                     placeholder="예: 로그인 페이지에서 아이디와 비밀번호를 입력하고 로그인 버튼을 클릭해줘"
                     value={inputValue}
-                    onChange={(e) => setInputValue(e.target.value)}
+                    onChange={(e) => {
+                        setInputValue(e.target.value);
+                        // 자동 높이 조절
+                        const ta = e.target;
+                        ta.style.height = 'auto';
+                        ta.style.height = `${Math.min(ta.scrollHeight, 200)}px`;
+                    }}
                     onKeyDown={handleKeyDown}
                     disabled={isProcessing}
                     rows={1}
