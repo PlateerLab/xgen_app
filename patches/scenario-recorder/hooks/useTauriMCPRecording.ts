@@ -316,6 +316,12 @@ export function useTauriMCPRecording(
             });
 
             if (actionsResult.success && actionsResult.data != null) {
+                // MCP 에러 응답 감지 (브라우저 닫힘 등)
+                if (typeof actionsResult.data === 'string' && actionsResult.data.startsWith('### Error')) {
+                    console.warn('[collectActions] MCP error:', actionsResult.data.substring(0, 100));
+                    return { count: 0, error: true } as any;
+                }
+
                 let payload: { events: any[]; url: string } | null = null;
 
                 if (typeof actionsResult.data === 'string') {
@@ -332,7 +338,6 @@ export function useTauriMCPRecording(
                 }
 
                 if (!payload) {
-                    console.log('[DEBUG][collectActions] No valid payload found');
                     return { count: 0 };
                 }
 
@@ -363,6 +368,14 @@ export function useTauriMCPRecording(
                                     prevPrev.action.value = event.action.value;
                                     continue;
                                 }
+                            }
+                        }
+                        // 연속 keypress(같은 key, 같은 selector) → 중복 제거
+                        if (event.type === 'action' && event.action?.type === 'keypress') {
+                            if (prev?.type === 'action' && prev.action?.type === 'keypress'
+                                && prev.action.value === event.action.value
+                                && prev.action.selector === event.action.selector) {
+                                continue;
                             }
                         }
                         // 연속 navigate → 마지막 URL로 교체
@@ -493,7 +506,16 @@ export function useTauriMCPRecording(
 
                 try {
                     // 단일 evaluate로 이벤트 + URL 동시 수집
-                    const { url } = await collectActions();
+                    const result = await collectActions();
+
+                    // MCP 에러 (브라우저 닫힘 등) → 폴링 자동 중지
+                    if ((result as any).error) {
+                        console.warn('[TauriMCPRecording] Browser closed, stopping polling');
+                        active = false;
+                        break;
+                    }
+
+                    const { url } = result;
 
                     // URL 변경 감지 → 재주입
                     if (url) {

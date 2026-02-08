@@ -308,6 +308,14 @@ const ScenarioRecorderPage: React.FC = () => {
         }
     };
 
+    // URL에 프로토콜이 없으면 https:// 자동 추가
+    const ensureProtocol = (url: string): string => {
+        const trimmed = url.trim();
+        if (!trimmed) return trimmed;
+        if (/^https?:\/\//i.test(trimmed)) return trimmed;
+        return `https://${trimmed}`;
+    };
+
     const handleStartRecording = async () => {
         console.log('[DEBUG][handleStartRecording] mode:', recordingMode, 'startUrl:', startUrl);
         setError(null);
@@ -318,13 +326,15 @@ const ScenarioRecorderPage: React.FC = () => {
                 setError('Start URL is required');
                 return;
             }
+            const normalizedUrl = ensureProtocol(startUrl);
+            setStartUrl(normalizedUrl);
             console.log('[DEBUG][handleStartRecording] Resetting state and starting Tauri MCP recording...');
             setActions([]);
             setSelectedAction(null);
             actionIdCounter.current = 0;
             setShowStopBanner(false);
             setElapsedSeconds(0);
-            await startTauriMCPRecording(startUrl);
+            await startTauriMCPRecording(normalizedUrl);
             console.log('[DEBUG][handleStartRecording] startTauriMCPRecording returned');
             return;
         }
@@ -335,10 +345,12 @@ const ScenarioRecorderPage: React.FC = () => {
                 setError('Start URL is required for popup recording');
                 return;
             }
+            const normalizedUrl = ensureProtocol(startUrl);
+            setStartUrl(normalizedUrl);
             setActions([]);
             setSelectedAction(null);
             actionIdCounter.current = 0;
-            openRecordingWindow(startUrl);
+            openRecordingWindow(normalizedUrl);
             return;
         }
 
