@@ -53,7 +53,10 @@ export interface UseAgentScenarioBuilderReturn {
     isBrowserOpen: boolean;
     currentUrl: string | null;
     isWaitingForHuman: boolean;
+    currentRound: number;
+    maxRounds: number;
     sendMessage: (message: string) => Promise<void>;
+    queueMessage: (message: string) => void;
     startBrowser: (url: string) => Promise<void>;
     closeBrowser: () => Promise<void>;
     clearChat: () => void;
@@ -229,6 +232,8 @@ export function useAgentScenarioBuilder(options?: UseAgentScenarioBuilderOptions
     const [isConvertingLoop, setIsConvertingLoop] = useState(false);
     const [isBrowserOpen, setIsBrowserOpen] = useState(false);
     const [currentUrl, setCurrentUrl] = useState<string | null>(null);
+    const [currentRound, setCurrentRound] = useState(0);
+    const queuedMessageRef = useRef<string | null>(null);
 
     const conversationRef = useRef<ChatMessage[]>([]);
     const abortRef = useRef<AbortController | null>(null);
@@ -1202,6 +1207,12 @@ export function useAgentScenarioBuilder(options?: UseAgentScenarioBuilderOptions
         });
     }, []);
 
+    // ─── 실행 중 메시지 큐 ───
+
+    const queueMessage = useCallback((msg: string) => {
+        queuedMessageRef.current = msg;
+    }, []);
+
     // ─── 메시지 전송 (에이전트 루프) ───
 
     const sendMessage = useCallback(async (userMessage: string) => {
@@ -1242,6 +1253,22 @@ export function useAgentScenarioBuilder(options?: UseAgentScenarioBuilderOptions
             outerLoop: while (true) {
 
             for (let round = 0; round < MAX_ROUNDS; round++, totalRounds++) {
+                // 라운드 카운터 업데이트
+                setCurrentRound(totalRounds + 1);
+
+                // 큐에 대기 중인 사용자 메시지 주입
+                if (queuedMessageRef.current) {
+                    const injectedMsg: ChatMessage = {
+                        id: `msg_${Date.now()}_inject`,
+                        role: 'user',
+                        content: queuedMessageRef.current,
+                        timestamp: new Date(),
+                    };
+                    conversationRef.current = [...conversationRef.current, injectedMsg];
+                    setMessages([...conversationRef.current]);
+                    queuedMessageRef.current = null;
+                }
+
                 // 중지/일시정지 요청 확인
                 if (stopRef.current === 'stop') {
                     const stopMsg: ChatMessage = {
@@ -1476,6 +1503,7 @@ export function useAgentScenarioBuilder(options?: UseAgentScenarioBuilderOptions
             setMessages([...conversationRef.current]);
         } finally {
             setIsProcessing(false);
+            setCurrentRound(0);
             // 로딩 메시지 제거
             setMessages(prev => prev.filter(m => !m.isLoading));
             // 시나리오 자동 정리 (실패/중복 액션 제거)
@@ -1993,6 +2021,9 @@ ${columnsInfo}
         validateActions,
         convertToExcelLoop,
         resumeFromHuman,
+        currentRound,
+        maxRounds: MAX_ROUNDS,
+        queueMessage,
         stopProcessing,
         pauseProcessing,
     };
