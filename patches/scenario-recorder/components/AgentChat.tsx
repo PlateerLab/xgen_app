@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useState, useRef, useEffect } from 'react';
-import { FiSend, FiGlobe, FiX, FiTrash2, FiRefreshCw, FiCpu, FiUser, FiCheck, FiSquare, FiPause, FiCheckCircle, FiRepeat } from 'react-icons/fi';
+import { FiSend, FiGlobe, FiX, FiTrash2, FiRefreshCw, FiCpu, FiUser, FiCheck, FiSquare, FiPause, FiCheckCircle, FiRepeat, FiMessageCircle } from 'react-icons/fi';
 import { useAgentScenarioBuilder, type ChatMessage } from '../hooks/useAgentScenarioBuilder';
 import { apiClient } from '@/app/_common/api/helper/apiClient';
 import { API_BASE_URL } from '@/app/config';
@@ -38,7 +38,10 @@ const AgentChat: React.FC<AgentChatProps> = ({ onActionsChange, onUrlChange }) =
         isBrowserOpen,
         currentUrl,
         isWaitingForHuman,
+        currentRound,
+        maxRounds,
         sendMessage,
+        queueMessage,
         startBrowser,
         closeBrowser,
         clearChat,
@@ -51,6 +54,7 @@ const AgentChat: React.FC<AgentChatProps> = ({ onActionsChange, onUrlChange }) =
 
     const [inputValue, setInputValue] = useState('');
     const [startUrl, setStartUrl] = useState('');
+    const [showQueuedFeedback, setShowQueuedFeedback] = useState(false);
     const messagesEndRef = useRef<HTMLDivElement>(null);
     const textareaRef = useRef<HTMLTextAreaElement>(null);
 
@@ -103,7 +107,19 @@ const AgentChat: React.FC<AgentChatProps> = ({ onActionsChange, onUrlChange }) =
 
     const handleSend = async () => {
         const msg = inputValue.trim();
-        if (!msg || isProcessing) return;
+        if (!msg) return;
+
+        // 실행 중이면 큐에 추가
+        if (isProcessing && !isWaitingForHuman) {
+            queueMessage(msg);
+            setInputValue('');
+            if (textareaRef.current) textareaRef.current.style.height = 'auto';
+            setShowQueuedFeedback(true);
+            setTimeout(() => setShowQueuedFeedback(false), 2000);
+            return;
+        }
+
+        if (isProcessing) return;
         setInputValue('');
         // textarea 높이 리셋
         if (textareaRef.current) textareaRef.current.style.height = 'auto';
@@ -295,6 +311,9 @@ const AgentChat: React.FC<AgentChatProps> = ({ onActionsChange, onUrlChange }) =
     }
 
     // 브라우저 열린 상태: 채팅 화면
+    const statusLabel = isWaitingForHuman ? '대기 중' : isProcessing ? '실행 중' : '대기';
+    const statusClass = isWaitingForHuman ? styles.paused : isProcessing ? styles.active : styles.idle;
+
     return (
         <div className={styles.container}>
             <div className={styles.header}>
@@ -303,11 +322,6 @@ const AgentChat: React.FC<AgentChatProps> = ({ onActionsChange, onUrlChange }) =
                     {selectedWorkflow && (
                         <span className={styles.urlBadge} title={`Workflow: ${selectedWorkflow.workflow_name}`}>
                             {selectedWorkflow.workflow_name}
-                        </span>
-                    )}
-                    {currentUrl && (
-                        <span className={styles.urlBadge} title={currentUrl}>
-                            {currentUrl}
                         </span>
                     )}
                     {actions.length > 0 && (
@@ -347,6 +361,51 @@ const AgentChat: React.FC<AgentChatProps> = ({ onActionsChange, onUrlChange }) =
                 </div>
             </div>
 
+            {/* Status Bar */}
+            <div className={styles.statusBar}>
+                <div className={styles.statusRow}>
+                    {currentUrl && (
+                        <span className={styles.statusUrl} title={currentUrl}>
+                            {currentUrl}
+                        </span>
+                    )}
+                </div>
+                <div className={styles.statusRow}>
+                    <span className={`${styles.statusDot} ${statusClass}`} />
+                    <span className={styles.statusMeta}>
+                        {statusLabel}
+                        {currentRound > 0 && <> · Round {currentRound}/{maxRounds}</>}
+                        {actions.length > 0 && <> · Actions: {actions.length}</>}
+                    </span>
+                    {isProcessing && !isWaitingForHuman && (
+                        <div className={styles.statusControls}>
+                            <button
+                                className={`${styles.statusControlBtn} ${styles.pauseControl}`}
+                                onClick={pauseProcessing}
+                                title="일시정지 (직접 조작)"
+                            >
+                                <FiPause /> 일시정지
+                            </button>
+                            <button
+                                className={`${styles.statusControlBtn} ${styles.stopControl}`}
+                                onClick={stopProcessing}
+                                title="완전 중지"
+                            >
+                                <FiSquare /> 중지
+                            </button>
+                        </div>
+                    )}
+                </div>
+                {isProcessing && currentRound > 0 && (
+                    <div className={styles.progressBar}>
+                        <div
+                            className={styles.progressFill}
+                            style={{ width: `${Math.min((currentRound / maxRounds) * 100, 100)}%` }}
+                        />
+                    </div>
+                )}
+            </div>
+
             <div className={styles.messages}>
                 {messages.map(renderMessage)}
                 <div ref={messagesEndRef} />
@@ -380,7 +439,7 @@ const AgentChat: React.FC<AgentChatProps> = ({ onActionsChange, onUrlChange }) =
                     placeholder={isWaitingForHuman
                         ? '(선택) 추가 지시를 입력하세요...'
                         : isProcessing
-                            ? '처리 중... 중지 후 메시지를 보낼 수 있습니다'
+                            ? '추가 지시를 입력하세요 (다음 라운드에 반영)'
                             : '예: 로그인 페이지에서 아이디와 비밀번호를 입력하고 로그인 버튼을 클릭해줘'}
                     value={inputValue}
                     onChange={(e) => {
@@ -397,46 +456,36 @@ const AgentChat: React.FC<AgentChatProps> = ({ onActionsChange, onUrlChange }) =
                                 setInputValue('');
                                 if (textareaRef.current) textareaRef.current.style.height = 'auto';
                                 resumeFromHuman(msg);
-                            } else if (!isProcessing) {
+                            } else {
                                 handleSend();
                             }
                         }
                     }}
                     rows={1}
                 />
-                {isProcessing && !isWaitingForHuman ? (
-                    <>
-                        <button
-                            className={styles.pauseBtn}
-                            onClick={pauseProcessing}
-                            title="일시정지 (직접 조작)"
-                        >
-                            <FiPause />
-                        </button>
-                        <button
-                            className={styles.stopBtn}
-                            onClick={stopProcessing}
-                            title="완전 중지"
-                        >
-                            <FiSquare />
-                        </button>
-                    </>
+                {showQueuedFeedback && (
+                    <span className={styles.queuedFeedback}>다음 라운드에 반영됩니다</span>
+                )}
+                {isWaitingForHuman ? (
+                    <button
+                        className={styles.resumeBtn}
+                        onClick={() => {
+                            const msg = inputValue.trim() || undefined;
+                            setInputValue('');
+                            if (textareaRef.current) textareaRef.current.style.height = 'auto';
+                            resumeFromHuman(msg);
+                        }}
+                    >
+                        <FiCheck />
+                    </button>
                 ) : (
                     <button
-                        className={isWaitingForHuman ? styles.resumeBtn : styles.sendBtn}
-                        onClick={() => {
-                            if (isWaitingForHuman) {
-                                const msg = inputValue.trim() || undefined;
-                                setInputValue('');
-                                if (textareaRef.current) textareaRef.current.style.height = 'auto';
-                                resumeFromHuman(msg);
-                            } else {
-                                handleSend();
-                            }
-                        }}
-                        disabled={!isWaitingForHuman && !inputValue.trim()}
+                        className={isProcessing ? styles.sendBtn : styles.sendBtn}
+                        onClick={handleSend}
+                        disabled={!inputValue.trim()}
+                        title={isProcessing ? '다음 라운드에 지시 추가' : '메시지 전송'}
                     >
-                        {isWaitingForHuman ? <FiCheck /> : <FiSend />}
+                        {isProcessing ? <FiMessageCircle /> : <FiSend />}
                     </button>
                 )}
             </div>

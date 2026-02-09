@@ -4,7 +4,7 @@
 .container {
     display: flex;
     flex-direction: column;
-    height: 100vh;
+    height: 100%;
     background: linear-gradient(135deg, $gray-50 0%, $white 100%);
 }
 
@@ -432,6 +432,7 @@
     display: flex;
     flex-direction: column;
     border-right: 1px solid $gray-200;
+    overflow: hidden;
 }
 
 .rightPanel {
@@ -440,6 +441,7 @@
     background-color: $white;
     display: flex;
     flex-direction: column;
+    overflow: hidden;
 }
 
 // ─── Panel Tabs ───

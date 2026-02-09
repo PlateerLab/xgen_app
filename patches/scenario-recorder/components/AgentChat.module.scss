@@ -97,6 +97,147 @@
     }
 }
 
+// ─── Status Bar ───
+.statusBar {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    padding: $spacing-sm $spacing-md;
+    background: $white;
+    border-bottom: 1px solid $gray-200;
+    flex-shrink: 0;
+}
+
+.statusRow {
+    display: flex;
+    align-items: center;
+    gap: $spacing-sm;
+    min-height: 24px;
+}
+
+.statusUrl {
+    flex: 1;
+    font-size: $font-size-xs;
+    font-family: 'SF Mono', 'Consolas', monospace;
+    color: $gray-700;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.statusMeta {
+    display: flex;
+    align-items: center;
+    gap: $spacing-sm;
+    font-size: $font-size-xs;
+    color: $gray-500;
+    white-space: nowrap;
+}
+
+.statusDot {
+    display: inline-block;
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    flex-shrink: 0;
+
+    &.active {
+        background: $green-600;
+        box-shadow: 0 0 4px rgba($green-600, 0.4);
+    }
+
+    &.paused {
+        background: #f59e0b;
+        box-shadow: 0 0 4px rgba(245, 158, 11, 0.4);
+    }
+
+    &.idle {
+        background: $gray-400;
+    }
+}
+
+.progressBar {
+    width: 100%;
+    height: 3px;
+    background: $gray-100;
+    border-radius: 2px;
+    overflow: hidden;
+}
+
+.progressFill {
+    height: 100%;
+    background: linear-gradient(90deg, $primary-blue 0%, $primary-purple 100%);
+    border-radius: 2px;
+    transition: width 0.3s ease;
+}
+
+.statusControls {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+}
+
+.statusControlBtn {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 4px;
+    height: 24px;
+    padding: 0 $spacing-sm;
+    border: 1px solid $gray-200;
+    background: $white;
+    border-radius: $radius-sm;
+    cursor: pointer;
+    font-size: 11px;
+    color: $gray-600;
+    transition: all 0.15s ease;
+    white-space: nowrap;
+
+    svg {
+        width: 12px;
+        height: 12px;
+    }
+
+    &:hover {
+        background: $gray-50;
+        border-color: $gray-300;
+    }
+
+    &.pauseControl {
+        color: #d97706;
+        border-color: rgba(#d97706, 0.3);
+
+        &:hover {
+            background: rgba(#f59e0b, 0.05);
+            border-color: #d97706;
+        }
+    }
+
+    &.stopControl {
+        color: $error;
+        border-color: rgba($error, 0.3);
+
+        &:hover {
+            background: rgba($error, 0.05);
+            border-color: $error;
+        }
+    }
+}
+
+.queuedFeedback {
+    font-size: $font-size-xs;
+    color: $primary-blue;
+    padding: 2px $spacing-sm;
+    animation: fadeInOut 2s ease forwards;
+}
+
+@keyframes fadeInOut {
+    0% { opacity: 0; transform: translateY(4px); }
+    15% { opacity: 1; transform: translateY(0); }
+    70% { opacity: 1; }
+    100% { opacity: 0; }
+}
+
 // ─── Start Section (Before browser open) ───
 .startSection {
     display: flex;
