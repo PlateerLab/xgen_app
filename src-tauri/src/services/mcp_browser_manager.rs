@@ -128,17 +128,26 @@ impl McpBrowserManager {
 
         log::info!("[McpBrowser] Starting with args: {:?}", args);
 
+        // Resolve npx path — macOS GUI apps don't inherit shell PATH
+        let npx_path = resolve_npx_path();
+        log::info!("[McpBrowser] Using npx: {}", npx_path);
+
+        // Build enriched PATH for subprocess (npx may need node in PATH)
+        let enriched_path = build_enriched_path(&npx_path);
+        log::info!("[McpBrowser] Subprocess PATH: {}", enriched_path);
+
         // Spawn process
-        let mut child = Command::new("npx")
+        let mut child = Command::new(&npx_path)
             .args(&args)
+            .env("PATH", &enriched_path)
             .stdin(std::process::Stdio::piped())
             .stdout(std::process::Stdio::piped())
             .stderr(std::process::Stdio::piped())
             .spawn()
             .map_err(|e| {
                 format!(
-                    "Failed to spawn npx @playwright/mcp. Is Node.js installed? Error: {}",
-                    e
+                    "Failed to spawn npx @playwright/mcp. npx path: '{}', PATH: '{}'. Is Node.js installed? Error: {}",
+                    npx_path, enriched_path, e
                 )
             })?;
 
@@ -492,6 +501,119 @@ async fn send_tool_call(
     log::debug!("[McpBrowser] Tool {} completed", tool_name);
 
     Ok(processed)
+}
+
+/// Resolve the full path to `npx`.
+///
+/// macOS GUI apps (`/Applications/*.app`) don't inherit the user's shell PATH,
+/// so `Command::new("npx")` fails. This function checks common Node.js
+/// install locations to find `npx`.
+fn resolve_npx_path() -> String {
+    use std::path::PathBuf;
+
+    // 1. Check if npx is already on the current PATH (works in dev mode)
+    if let Ok(output) = std::process::Command::new("which")
+        .arg("npx")
+        .output()
+    {
+        if output.status.success() {
+            let path = String::from_utf8_lossy(&output.stdout).trim().to_string();
+            if !path.is_empty() {
+                return path;
+            }
+        }
+    }
+
+    // 2. Common Node.js install paths on macOS
+    let home = std::env::var("HOME").unwrap_or_else(|_| "/Users".to_string());
+    let candidates: Vec<PathBuf> = vec![
+        // Homebrew (Apple Silicon)
+        PathBuf::from("/opt/homebrew/bin/npx"),
+        // Homebrew (Intel)
+        PathBuf::from("/usr/local/bin/npx"),
+        // nvm (default version)
+        PathBuf::from(format!("{}/.nvm/versions/node", home)),
+        // fnm
+        PathBuf::from(format!("{}/.local/share/fnm/aliases/default/bin/npx", home)),
+        // Volta
+        PathBuf::from(format!("{}/.volta/bin/npx", home)),
+        // n (tj/n)
+        PathBuf::from("/usr/local/n/bin/npx"),
+        // asdf
+        PathBuf::from(format!("{}/.asdf/shims/npx", home)),
+    ];
+
+    for candidate in &candidates {
+        // For nvm, we need to find the latest version directory
+        if candidate.to_string_lossy().ends_with("versions/node") {
+            if candidate.exists() {
+                // Find latest installed node version
+                if let Ok(entries) = std::fs::read_dir(candidate) {
+                    let mut versions: Vec<PathBuf> = entries
+                        .filter_map(|e| e.ok())
+                        .map(|e| e.path())
+                        .filter(|p| p.is_dir())
+                        .collect();
+                    versions.sort();
+                    if let Some(latest) = versions.last() {
+                        let npx = latest.join("bin/npx");
+                        if npx.exists() {
+                            return npx.to_string_lossy().to_string();
+                        }
+                    }
+                }
+            }
+            continue;
+        }
+
+        if candidate.exists() {
+            return candidate.to_string_lossy().to_string();
+        }
+    }
+
+    // Fallback: just use "npx" and hope it's on PATH
+    log::warn!("[McpBrowser] Could not find npx in common locations, falling back to 'npx'");
+    "npx".to_string()
+}
+
+/// Build an enriched PATH that includes the directory containing `npx`
+/// plus common tool directories. This ensures that `node`, `npm`, and
+/// other tools that `npx` needs are also findable.
+fn build_enriched_path(npx_path: &str) -> String {
+    use std::path::Path;
+
+    let current_path = std::env::var("PATH").unwrap_or_default();
+    let mut dirs: Vec<String> = Vec::new();
+
+    // Add the directory containing npx
+    if let Some(parent) = Path::new(npx_path).parent() {
+        let dir = parent.to_string_lossy().to_string();
+        if !dir.is_empty() {
+            dirs.push(dir);
+        }
+    }
+
+    // Add common paths that might be missing in GUI app context
+    let home = std::env::var("HOME").unwrap_or_default();
+    let extra_paths = [
+        "/opt/homebrew/bin",
+        "/usr/local/bin",
+        &format!("{}/.nvm/versions/node", home), // will be resolved below
+        &format!("{}/.volta/bin", home),
+    ];
+
+    for p in &extra_paths {
+        if !current_path.contains(p) && Path::new(p).exists() {
+            dirs.push(p.to_string());
+        }
+    }
+
+    // Append existing PATH
+    if !current_path.is_empty() {
+        dirs.push(current_path);
+    }
+
+    dirs.join(":")
 }
 
 /// Process MCP tool result to match frontend format

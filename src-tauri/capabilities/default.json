@@ -4,7 +4,7 @@
   "description": "XGEN Desktop App default capabilities",
   "windows": ["main"],
   "remote": {
-    "urls": ["https://xgen.x2bee.com", "http://localhost:*"]
+    "urls": ["https://$TAURI_REMOTE_DOMAIN", "http://localhost:*"]
   },
   "permissions": [
     "core:default",

@@ -63,6 +63,7 @@ const ScenarioRecorderPage: React.FC = () => {
     const [builderMode, setBuilderMode] = useState<BuilderMode>('manual');
     const [agentActions, setAgentActions] = useState<Partial<RecordedAction>[]>([]);
     const [agentUrl, setAgentUrl] = useState<string>('');
+    const [agentExcelConfig, setAgentExcelConfig] = useState<{ fileAlias: string; columns: string[] } | null>(null);
 
     // Recording state
     const [isRecording, setIsRecording] = useState(false);
@@ -531,13 +532,17 @@ const ScenarioRecorderPage: React.FC = () => {
                 timestamp: a.timestamp || new Date().toISOString(),
                 selector: a.selector || '',
                 selector_alternatives: (a.selector_alternatives || [])
-                    .filter((s) => ['id', 'name', 'class', 'css', 'xpath', 'text', 'testid', 'aria'].includes(s.type))
-                    .map((s) => ({
-                        selector: s.selector || '',
-                        type: s.type || 'css',
-                        confidence: typeof s.confidence === 'number' ? s.confidence : 0.5,
-                        ...(s.description ? { description: s.description } : {}),
-                    })),
+                    .map((s) => {
+                        // 백엔드 Pydantic 허용 타입: id, name, class, css, xpath, text
+                        const VALID_TYPES = ['id', 'name', 'class', 'css', 'xpath', 'text'];
+                        const normalizedType = VALID_TYPES.includes(s.type) ? s.type : 'css';
+                        return {
+                            selector: s.selector || '',
+                            type: normalizedType,
+                            confidence: typeof s.confidence === 'number' ? s.confidence : 0.5,
+                            ...(s.description ? { description: s.description } : {}),
+                        };
+                    }),
                 value: a.value || '',
                 value_type: a.value_type || 'literal',
                 ...(a.value_key ? { value_key: a.value_key } : {}),
@@ -555,6 +560,11 @@ const ScenarioRecorderPage: React.FC = () => {
                 ...(a.description ? { description: a.description } : {}),
             }));
             console.log('[DEBUG][handleSaveScenario] sanitizedActions:', JSON.stringify(sanitizedActions, null, 2));
+            // Excel 매핑 자동 감지
+            const hasExcelMapping = sanitizedActions.some((a: any) => a.value_type === 'excel_column');
+            const hasLoopActions = sanitizedActions.some((a: any) => a.in_loop === true);
+            const shouldLoop = hasExcelMapping || hasLoopActions;
+
             const scenarioData = isLocalMode ? {
                 name,
                 description,
@@ -568,12 +578,21 @@ const ScenarioRecorderPage: React.FC = () => {
                     created_at: new Date().toISOString(),
                     updated_at: new Date().toISOString(),
                     base_url: baseUrl,
+                    ...(hasExcelMapping && agentExcelConfig ? {
+                        excel_files: [{
+                            alias: agentExcelConfig.fileAlias,
+                            required_columns: agentExcelConfig.columns,
+                        }],
+                    } : {}),
                     phases: [{
                         phase_id: `phase_${Date.now()}`,
                         name: 'Main',
                         type: 'custom' as const,
                         actions: sanitizedActions,
-                        loop: false,
+                        loop: shouldLoop,
+                        ...(shouldLoop && agentExcelConfig ? {
+                            loop_source: `excel:${agentExcelConfig.fileAlias}`,
+                        } : {}),
                         require_user_confirmation: false,
                     }],
                     settings: {
@@ -836,11 +855,11 @@ const ScenarioRecorderPage: React.FC = () => {
     const getSubtitleText = (): string => {
         if (builderMode === 'agent') return `AI Agent — ${agentActions.length} actions`;
         if (recordingMode === 'tauri-mcp' && isTauriMCPOpen) {
-            if (tauriInjectionStatus === 'pending' && !isTauriMCPRecording) return 'Initializing browser...';
-            if (tauriInjectionStatus === 'failed') return 'Browser injection failed';
-            if (isTauriMCPRecording) return `Recording... ${tauriActionCount} actions`;
-            if (showStopBanner) return `Stopped — ${actions.length} actions recorded`;
-            return 'Browser open';
+            if (tauriInjectionStatus === 'pending' && !isTauriMCPRecording) return '브라우저 초기화 중...';
+            if (tauriInjectionStatus === 'failed') return '캡처 스크립트 주입 실패';
+            if (isTauriMCPRecording) return `녹화 중... ${tauriActionCount}개 액션`;
+            if (showStopBanner) return `정지됨 — ${actions.length}개 액션 녹화됨`;
+            return '브라우저 열림';
         }
         if (isRecording) return isPaused ? 'Recording Paused' : 'Recording...';
         return 'Ready to Record';
@@ -863,12 +882,12 @@ const ScenarioRecorderPage: React.FC = () => {
             const dotClass = (tauriInjectionStatus === 'failed' || !isTauriMCPRecording)
                 ? styles.pausedDot : styles.recordingDot;
             const statusText = tauriInjectionStatus === 'pending' && !isTauriMCPRecording
-                ? 'Initializing...'
+                ? '초기화 중...'
                 : tauriInjectionStatus === 'failed'
-                    ? 'Injection Failed'
+                    ? '주입 실패'
                     : isTauriMCPRecording
-                        ? `Recording... ${tauriActionCount} actions (${Math.floor(elapsedSeconds / 60)}:${String(elapsedSeconds % 60).padStart(2, '0')})`
-                        : 'Stopped';
+                        ? `녹화 중... ${tauriActionCount}개 액션 (${Math.floor(elapsedSeconds / 60)}:${String(elapsedSeconds % 60).padStart(2, '0')})`
+                        : '정지됨';
             return (
                 <div className={styles.popupStatus}>
                     <span className={dotClass} />
@@ -1069,26 +1088,26 @@ const ScenarioRecorderPage: React.FC = () => {
             {/* Stop 안내 배너 */}
             {showStopBanner && recordingMode === 'tauri-mcp' && !isRecording && actions.length > 0 && (
                 <div className={styles.infoBanner}>
-                    <span>{actions.length} actions recorded. Save your scenario or continue editing.</span>
+                    <span>{actions.length}개 액션이 녹화되었습니다. 시나리오를 저장하거나 편집을 계속하세요.</span>
                     <div className={styles.infoBannerActions}>
                         <button
                             className={styles.infoBannerSave}
                             onClick={() => { setShowStopBanner(false); setShowSaveModal(true); }}
                         >
-                            <FiSave /> Save Scenario
+                            <FiSave /> 시나리오 저장
                         </button>
                         <button
                             className={styles.infoBannerDismiss}
                             onClick={() => setShowStopBanner(false)}
                         >
-                            Continue Editing
+                            편집 계속
                         </button>
                         {isTauriMCPOpen && (
                             <button
                                 className={styles.infoBannerClose}
                                 onClick={() => { setShowStopBanner(false); closeTauriMCPBrowser(); }}
                             >
-                                Close Browser
+                                브라우저 닫기
                             </button>
                         )}
                     </div>
@@ -1104,6 +1123,7 @@ const ScenarioRecorderPage: React.FC = () => {
                             <AgentChat
                                 onActionsChange={setAgentActions}
                                 onUrlChange={setAgentUrl}
+                                onExcelMappingApplied={setAgentExcelConfig}
                             />
                         </div>
 

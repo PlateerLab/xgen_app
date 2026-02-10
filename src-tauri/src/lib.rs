@@ -19,6 +19,8 @@ use commands::ProxyServerManager;
 use state::AppState;
 use std::sync::Arc;
 use tauri::Manager;
+use tauri::menu::{Menu, MenuItem};
+use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 
 /// Default server URL for connected mode
 const DEFAULT_SERVER_URL: &str = "https://xgen-backend-gateway.x2bee.io";
@@ -81,10 +83,10 @@ async fn auto_init_app_mode(app: &tauri::AppHandle) -> Result<(), String> {
 
             (last_mode, server_url)
         } else {
-            // Remote WebView: 기본값 Standalone (별도 백엔드 URL 불필요)
-            // xgen.x2bee.com 자체가 Next.js 프록시 역할
-            log::info!("No settings file found, using default Standalone mode");
-            ("standalone".to_string(), None)
+            // Remote WebView: 기본값 Connected (서버 인증 사용)
+            // xgen.x2bee.com이 Next.js 프록시 역할하므로 Connected 모드로 동작
+            log::info!("No settings file found, using default Connected mode");
+            ("connected".to_string(), Some(DEFAULT_SERVER_URL.to_string()))
         }
     };
 
@@ -177,6 +179,37 @@ async fn auto_start_tunnel(app: &tauri::AppHandle) -> Result<(), String> {
 /// Main Tauri application entry point
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    // Load .env file: try multiple locations
+    // 1. Executable directory (macOS: Contents/MacOS/.env)
+    // 2. Resources directory (macOS: Contents/Resources/.env, via bundle.resources)
+    // 3. Current working directory (개발 모드)
+    let exe_dir = std::env::current_exe()
+        .ok()
+        .and_then(|p| p.parent().map(|d| d.to_path_buf()));
+    let mut env_loaded = false;
+    if let Some(ref dir) = exe_dir {
+        // Try executable directory first
+        let env_path = dir.join(".env");
+        if env_path.exists() {
+            if dotenvy::from_path(&env_path).is_ok() {
+                env_loaded = true;
+            }
+        }
+        // Try Resources directory (macOS bundle)
+        if !env_loaded {
+            let resources_env = dir.join("../Resources/.env");
+            if resources_env.exists() {
+                if dotenvy::from_path(&resources_env).is_ok() {
+                    env_loaded = true;
+                }
+            }
+        }
+    }
+    // Fallback: current working directory
+    if !env_loaded {
+        let _ = dotenvy::dotenv();
+    }
+
     // Initialize application state
     let app_state = Arc::new(AppState::new());
 
@@ -212,6 +245,48 @@ pub fn run() {
             log::info!("XGEN Desktop App starting...");
             log::info!("Version: {}", env!("CARGO_PKG_VERSION"));
             log::info!("Architecture: mistral.rs centric (GPU auto-detection, MCP client)");
+
+            // System tray icon setup
+            let show_i = MenuItem::with_id(app, "show", "열기", true, None::<&str>)?;
+            let quit_i = MenuItem::with_id(app, "quit", "종료", true, None::<&str>)?;
+            let menu = Menu::with_items(app, &[&show_i, &quit_i])?;
+
+            let _tray = TrayIconBuilder::new()
+                .icon(app.default_window_icon().unwrap().clone())
+                .tooltip("XGEN")
+                .menu(&menu)
+                .show_menu_on_left_click(false)
+                .on_menu_event(|app, event| match event.id().as_ref() {
+                    "show" => {
+                        if let Some(w) = app.get_webview_window("main") {
+                            let _ = w.show();
+                            let _ = w.unminimize();
+                            let _ = w.set_focus();
+                        }
+                    }
+                    "quit" => {
+                        app.exit(0);
+                    }
+                    _ => {}
+                })
+                .on_tray_icon_event(|tray, event| {
+                    if let TrayIconEvent::Click {
+                        button: MouseButton::Left,
+                        button_state: MouseButtonState::Up,
+                        ..
+                    } = event
+                    {
+                        let app = tray.app_handle();
+                        if let Some(w) = app.get_webview_window("main") {
+                            let _ = w.show();
+                            let _ = w.unminimize();
+                            let _ = w.set_focus();
+                        }
+                    }
+                })
+                .build(app)?;
+
+            log::info!("System tray icon created");
 
             // Auto-start sidecars in background
             let app_handle = app.handle().clone();
@@ -318,6 +393,21 @@ pub fn run() {
             commands::mcp_browser_stop,
             commands::mcp_browser_get_status,
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running tauri application");
+        .build(tauri::generate_context!())
+        .expect("error while building tauri application")
+        .run(|app, event| {
+            if let tauri::RunEvent::WindowEvent {
+                label,
+                event: tauri::WindowEvent::CloseRequested { api, .. },
+                ..
+            } = &event
+            {
+                if label == "main" {
+                    api.prevent_close();
+                    if let Some(w) = app.get_webview_window("main") {
+                        let _ = w.hide();
+                    }
+                }
+            }
+        });
 }

@@ -540,6 +540,51 @@
     }
 }
 
+.humanBannerActions {
+    display: flex;
+    align-items: center;
+    gap: $spacing-xs;
+    flex-shrink: 0;
+}
+
+.humanFinishBtn {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    padding: $spacing-xs $spacing-md;
+    background: $gray-100;
+    color: $gray-600;
+    border: 1px solid $gray-200;
+    border-radius: $radius-md;
+    font-size: $font-size-sm;
+    font-weight: 600;
+    cursor: pointer;
+    white-space: nowrap;
+    transition: all 0.15s ease;
+
+    &:hover {
+        background: $gray-200;
+        color: $gray-800;
+    }
+
+    svg {
+        width: 12px;
+        height: 12px;
+    }
+}
+
+// Completion variant: green tones
+.humanBannerComplete {
+    background: linear-gradient(135deg, rgba(34, 197, 94, 0.08) 0%, rgba(34, 197, 94, 0.03) 100%);
+    border-top-color: rgba(34, 197, 94, 0.2);
+    border-bottom-color: rgba(34, 197, 94, 0.2);
+}
+
+.humanBannerIconComplete {
+    background: rgba(34, 197, 94, 0.12);
+    color: #16a34a;
+}
+
 .humanResumeBtn {
     padding: $spacing-xs $spacing-md;
     background: #d97706;
@@ -554,6 +599,15 @@
 
     &:hover {
         background: #b45309;
+    }
+}
+
+.humanResumeBtnCompletion {
+    @extend .humanResumeBtn;
+    background: #16a34a;
+
+    &:hover {
+        background: #15803d;
     }
 }
 
@@ -584,6 +638,14 @@
     svg {
         width: 16px;
         height: 16px;
+    }
+}
+
+.resumeBtnComplete {
+    background: linear-gradient(135deg, #22c55e 0%, #16a34a 100%);
+
+    &:hover:not(:disabled) {
+        box-shadow: 0 2px 8px rgba(34, 197, 94, 0.3);
     }
 }
 
@@ -712,5 +774,513 @@
     svg {
         width: 14px;
         height: 14px;
+    }
+}
+
+// ─── Excel Mapping Panel ───
+.excelPanel {
+    display: flex;
+    flex-direction: column;
+    border-bottom: 1px solid $gray-200;
+    background: $white;
+    max-height: 50%;
+    overflow-y: auto;
+    flex-shrink: 0;
+    animation: slideDown 0.2s ease;
+}
+
+.excelPanelHeader {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: $spacing-sm $spacing-md;
+    border-bottom: 1px solid $gray-100;
+    font-size: $font-size-sm;
+    font-weight: 600;
+    color: $gray-800;
+}
+
+// ─── Excel Source Tabs ───
+.excelSourceArea {
+    display: flex;
+    flex-direction: column;
+}
+
+.excelSourceTabs {
+    display: flex;
+    border-bottom: 1px solid $gray-200;
+}
+
+.excelSourceTab {
+    flex: 1;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    padding: $spacing-xs $spacing-sm;
+    border: none;
+    background: none;
+    font-size: $font-size-xs;
+    color: $gray-500;
+    cursor: pointer;
+    transition: all 0.15s ease;
+    border-bottom: 2px solid transparent;
+
+    &:hover {
+        color: $gray-700;
+        background: $gray-50;
+    }
+
+    &.activeTab {
+        color: $primary-blue;
+        border-bottom-color: $primary-blue;
+        font-weight: 600;
+    }
+
+    svg {
+        width: 13px;
+        height: 13px;
+    }
+}
+
+.excelUploadArea {
+    display: flex;
+    align-items: center;
+    gap: $spacing-sm;
+    padding: $spacing-md;
+}
+
+// ─── Storage Tab ───
+.storageArea {
+    display: flex;
+    flex-direction: column;
+    padding: $spacing-sm;
+    max-height: 200px;
+    overflow-y: auto;
+}
+
+.storageLoading {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    padding: $spacing-md;
+    font-size: $font-size-xs;
+    color: $gray-500;
+
+    svg {
+        width: 14px;
+        height: 14px;
+    }
+}
+
+.storageEmpty {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: $spacing-sm;
+    padding: $spacing-md;
+    font-size: $font-size-xs;
+    color: $gray-400;
+    text-align: center;
+}
+
+.storageRetryBtn {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    padding: 4px $spacing-sm;
+    border: 1px solid $gray-200;
+    background: $white;
+    border-radius: $radius-sm;
+    font-size: $font-size-xs;
+    color: $gray-500;
+    cursor: pointer;
+
+    &:hover {
+        color: $primary-blue;
+        border-color: $primary-blue;
+    }
+
+    svg {
+        width: 12px;
+        height: 12px;
+    }
+}
+
+.storageList {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+}
+
+.storageItem {
+    display: flex;
+    align-items: center;
+    gap: $spacing-sm;
+    padding: $spacing-xs $spacing-sm;
+    border: 1px solid transparent;
+    background: none;
+    border-radius: $radius-sm;
+    cursor: pointer;
+    text-align: left;
+    transition: all 0.15s ease;
+
+    &:hover {
+        background: $gray-50;
+        border-color: $gray-200;
+    }
+}
+
+.storageIcon {
+    width: 16px;
+    height: 16px;
+    color: #f59e0b;
+    flex-shrink: 0;
+}
+
+.storageInfo {
+    display: flex;
+    flex-direction: column;
+    gap: 1px;
+    min-width: 0;
+}
+
+.storageName {
+    font-size: $font-size-sm;
+    color: $gray-800;
+    font-weight: 500;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.storageDesc {
+    font-size: $font-size-xs;
+    color: $gray-400;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.storageBackBtn {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    padding: 4px $spacing-sm;
+    margin-bottom: $spacing-xs;
+    border: none;
+    background: none;
+    font-size: $font-size-xs;
+    color: $gray-500;
+    cursor: pointer;
+
+    &:hover {
+        color: $primary-blue;
+    }
+
+    svg {
+        width: 12px;
+        height: 12px;
+    }
+}
+
+.storageFileList {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+}
+
+.storageFileItem {
+    display: flex;
+    align-items: center;
+    gap: $spacing-sm;
+    padding: $spacing-xs $spacing-sm;
+    border: 1px solid transparent;
+    background: none;
+    border-radius: $radius-sm;
+    cursor: pointer;
+    text-align: left;
+    transition: all 0.15s ease;
+
+    &:hover {
+        background: rgba($primary-blue, 0.04);
+        border-color: rgba($primary-blue, 0.15);
+    }
+}
+
+.storageFileIcon {
+    width: 14px;
+    height: 14px;
+    color: $green-600;
+    flex-shrink: 0;
+}
+
+.storageFileName {
+    flex: 1;
+    font-size: $font-size-xs;
+    color: $gray-700;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    min-width: 0;
+}
+
+.storageFileSize {
+    font-size: 10px;
+    color: $gray-400;
+    flex-shrink: 0;
+}
+
+.excelUploadBtn {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: $spacing-xs $spacing-md;
+    border: 1px dashed $gray-300;
+    background: $gray-50;
+    border-radius: $radius-md;
+    font-size: $font-size-sm;
+    color: $gray-600;
+    cursor: pointer;
+    transition: all 0.15s ease;
+
+    &:hover:not(:disabled) {
+        border-color: $primary-blue;
+        color: $primary-blue;
+        background: rgba($primary-blue, 0.03);
+    }
+
+    &:disabled {
+        opacity: 0.5;
+        cursor: not-allowed;
+    }
+
+    svg {
+        width: 14px;
+        height: 14px;
+    }
+}
+
+.excelUploadHint {
+    font-size: $font-size-xs;
+    color: $gray-400;
+}
+
+.excelColumnsArea {
+    display: flex;
+    flex-direction: column;
+    gap: $spacing-sm;
+    padding: $spacing-sm $spacing-md $spacing-md;
+}
+
+.columnChips {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px;
+}
+
+.columnChip {
+    display: inline-flex;
+    align-items: center;
+    font-size: 11px;
+    padding: 2px 8px;
+    background: rgba($primary-blue, 0.08);
+    color: $primary-blue;
+    border-radius: 10px;
+    font-weight: 500;
+}
+
+.samplePreview {
+    padding: $spacing-xs $spacing-sm;
+    background: $gray-50;
+    border-radius: $radius-sm;
+    border: 1px solid $gray-100;
+}
+
+.sampleLabel {
+    font-size: 10px;
+    color: $gray-400;
+    margin-bottom: 4px;
+    text-transform: uppercase;
+    letter-spacing: 0.5px;
+}
+
+.sampleData {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+}
+
+.sampleItem {
+    font-size: $font-size-xs;
+    color: $gray-600;
+
+    strong {
+        color: $gray-900;
+    }
+}
+
+.autoMapBtn {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    padding: $spacing-xs $spacing-md;
+    background: linear-gradient(135deg, $primary-blue 0%, $primary-purple 100%);
+    color: $white;
+    border: none;
+    border-radius: $radius-md;
+    font-size: $font-size-sm;
+    font-weight: 600;
+    cursor: pointer;
+    transition: all 0.2s ease;
+
+    &:hover:not(:disabled) {
+        transform: translateY(-1px);
+        box-shadow: 0 2px 8px rgba($primary-blue, 0.3);
+    }
+
+    &:disabled {
+        opacity: 0.6;
+        cursor: not-allowed;
+    }
+
+    svg {
+        width: 14px;
+        height: 14px;
+    }
+}
+
+.excelMappingArea {
+    display: flex;
+    flex-direction: column;
+    gap: $spacing-sm;
+    padding: $spacing-sm $spacing-md $spacing-md;
+}
+
+.mappingSummary {
+    font-size: $font-size-xs;
+    color: $gray-600;
+    padding: $spacing-xs $spacing-sm;
+    background: rgba($primary-blue, 0.04);
+    border-radius: $radius-sm;
+    border-left: 3px solid $primary-blue;
+}
+
+.mappingTable {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    max-height: 200px;
+    overflow-y: auto;
+}
+
+.mappingRow {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 4px $spacing-sm;
+    border-radius: $radius-sm;
+    background: $gray-50;
+    font-size: $font-size-xs;
+
+    &.inLoop {
+        background: rgba($primary-blue, 0.05);
+        border-left: 2px solid $primary-blue;
+    }
+}
+
+.mappingIndex {
+    color: $gray-400;
+    font-weight: 600;
+    min-width: 28px;
+    font-family: 'SF Mono', 'Consolas', monospace;
+}
+
+.mappingAction {
+    flex: 1;
+    color: $gray-700;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    min-width: 0;
+}
+
+.mappingSelect {
+    padding: 2px 4px;
+    border: 1px solid $gray-200;
+    border-radius: $radius-sm;
+    font-size: 11px;
+    background: $white;
+    color: $gray-700;
+    cursor: pointer;
+    max-width: 120px;
+
+    &:focus {
+        border-color: $primary-blue;
+        outline: none;
+    }
+}
+
+.loopCheckbox {
+    display: flex;
+    align-items: center;
+    gap: 3px;
+    font-size: 11px;
+    color: $gray-500;
+    cursor: pointer;
+    white-space: nowrap;
+
+    input[type="checkbox"] {
+        width: 13px;
+        height: 13px;
+        cursor: pointer;
+        accent-color: $primary-blue;
+    }
+}
+
+.mappingActions {
+    display: flex;
+    gap: $spacing-sm;
+}
+
+.applyMappingBtn {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    padding: $spacing-xs $spacing-md;
+    background: $green-600;
+    color: $white;
+    border: none;
+    border-radius: $radius-md;
+    font-size: $font-size-sm;
+    font-weight: 600;
+    cursor: pointer;
+    transition: all 0.15s ease;
+
+    &:hover {
+        background: $green-700;
+    }
+
+    svg {
+        width: 14px;
+        height: 14px;
+    }
+}
+
+.cancelMappingBtn {
+    padding: $spacing-xs $spacing-md;
+    border: 1px solid $gray-300;
+    background: $white;
+    color: $gray-600;
+    border-radius: $radius-md;
+    font-size: $font-size-sm;
+    cursor: pointer;
+    transition: all 0.15s ease;
+
+    &:hover {
+        background: $gray-50;
+        border-color: $gray-400;
     }
 }
