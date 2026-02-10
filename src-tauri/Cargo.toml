@@ -63,6 +63,9 @@ tower-http = { version = "0.6", features = ["cors"] }
 # === Database ===
 rusqlite = { version = "0.32", features = ["bundled"] }
 
+# === Environment ===
+dotenvy = "0.15"
+
 # === Utilities ===
 uuid = { version = "1.11", features = ["v4", "serde"] }
 directories = "5"

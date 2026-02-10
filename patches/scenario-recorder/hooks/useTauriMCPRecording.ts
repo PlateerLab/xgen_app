@@ -210,11 +210,23 @@ const CAPTURE_SCRIPT_BODY = `
             var target = e.target;
             if (!target || ['INPUT', 'TEXTAREA', 'SELECT'].indexOf(target.tagName) === -1) return;
 
+            var selector = this.generateSelector(target);
+            var actionType = target.tagName === 'SELECT' ? 'select' : 'input';
+
+            // 같은 필드의 연속 input → 마지막 항목의 value만 교체 (폴링 사이클과 무관하게 항상 최신값 보장)
+            var last = this.actions[this.actions.length - 1];
+            if (last && last.type === 'action' && last.action && last.action.type === actionType
+                && last.action.selector === selector) {
+                last.action.value = target.value;
+                last.action.timestamp = Date.now();
+                return;
+            }
+
             this.actions.push({
                 type: 'action',
                 action: {
-                    type: target.tagName === 'SELECT' ? 'select' : 'input',
-                    selector: this.generateSelector(target),
+                    type: actionType,
+                    selector: selector,
                     selectorAlternatives: this.generateSelectorAlternatives(target),
                     value: target.value,
                     timestamp: Date.now(),
@@ -299,7 +311,7 @@ const CAPTURE_SCRIPT_BODY = `
             if (el.dataset && el.dataset.testid) {
                 alternatives.push({
                     selector: '[data-testid="' + el.dataset.testid + '"]',
-                    type: 'testid', confidence: 1.0
+                    type: 'css', confidence: 1.0
                 });
             }
             if (el.id) {
@@ -310,7 +322,7 @@ const CAPTURE_SCRIPT_BODY = `
             if (ariaLabel) {
                 alternatives.push({
                     selector: el.tagName.toLowerCase() + '[aria-label="' + ariaLabel.replace(/"/g, '\\\\"') + '"]',
-                    type: 'aria', confidence: 0.9
+                    type: 'css', confidence: 0.9
                 });
             }
             if (el.name) {
@@ -346,8 +358,21 @@ const CAPTURE_SCRIPT_BODY = `
         },
 
         getActions: function() {
-            var newActions = this.actions.slice(this.lastCollectedIndex);
-            this.lastCollectedIndex = this.actions.length;
+            var endIndex = this.actions.length;
+            // 마지막 항목이 input/select이면 아직 타이핑 중일 수 있으므로 보류
+            // (다음 폴링에서 완결된 값을 수집)
+            if (endIndex > this.lastCollectedIndex) {
+                var last = this.actions[endIndex - 1];
+                if (last && last.type === 'action' && last.action
+                    && (last.action.type === 'input' || last.action.type === 'select')) {
+                    // 최소 500ms 경과해야 완결로 간주
+                    if (Date.now() - last.action.timestamp < 500) {
+                        endIndex = endIndex - 1;
+                    }
+                }
+            }
+            var newActions = this.actions.slice(this.lastCollectedIndex, endIndex);
+            this.lastCollectedIndex = endIndex;
             return JSON.stringify({ events: newActions, url: window.location.href });
         },
 

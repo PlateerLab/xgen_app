@@ -17,7 +17,6 @@ import { useState, useCallback, useRef } from 'react';
 import { browserManager } from '@/lib/mcp';
 import { apiClient } from '@/app/_common/api/helper/apiClient';
 import { API_BASE_URL } from '@/app/config';
-import { listTableDataFiles } from '@/app/_common/api/workflow/tableDataFilesAPI';
 import type { RecordedAction } from '../types';
 
 // ─── Types ───
@@ -39,11 +38,33 @@ interface BrowserAction {
 interface ParsedResponse {
     text: string;
     actions: BrowserAction[];
+    parseErrors: string[];
 }
 
 export interface UseAgentScenarioBuilderOptions {
     workflowId?: string;
 }
+
+export interface ExcelMappingEntry {
+    index: number;
+    value_type: 'literal' | 'excel_column';
+    value_key?: string;
+    in_loop: boolean;
+    reason?: string;
+}
+
+export interface ExcelMappingState {
+    isActive: boolean;
+    fileId: string | null;
+    fileAlias: string;
+    columns: string[];
+    sampleRows: Record<string, any>[];
+    mappings: ExcelMappingEntry[];
+    isMapping: boolean;
+    summary: string;
+}
+
+export type HumanWaitReason = 'completion' | 'need_help' | 'stuck' | 'paused' | 'max_rounds';
 
 export interface UseAgentScenarioBuilderReturn {
     messages: ChatMessage[];
@@ -53,8 +74,11 @@ export interface UseAgentScenarioBuilderReturn {
     isBrowserOpen: boolean;
     currentUrl: string | null;
     isWaitingForHuman: boolean;
+    humanWaitReason: HumanWaitReason | null;
     currentRound: number;
     maxRounds: number;
+    stopStatus: 'none' | 'stopping' | 'pausing';
+    excelMapping: ExcelMappingState;
     sendMessage: (message: string) => Promise<void>;
     queueMessage: (message: string) => void;
     startBrowser: (url: string) => Promise<void>;
@@ -62,11 +86,14 @@ export interface UseAgentScenarioBuilderReturn {
     clearChat: () => void;
     cleanupActions: () => void;
     validateActions: () => Promise<void>;
-    convertToExcelLoop: (excelColumns?: string[]) => Promise<void>;
-    isConvertingLoop: boolean;
     resumeFromHuman: (additionalMessage?: string) => Promise<void>;
     stopProcessing: () => void;
     pauseProcessing: () => void;
+    startExcelMapping: (fileId: string, alias: string, columns: string[], sampleRows: Record<string, any>[]) => void;
+    autoMapExcelColumns: () => Promise<void>;
+    applyExcelMapping: () => void;
+    updateSingleMapping: (index: number, updates: Partial<ExcelMappingEntry>) => void;
+    cancelExcelMapping: () => void;
 }
 
 // ─── Constants ───
@@ -216,10 +243,51 @@ textbox 옆 돋보기 버튼(img "btn_popup*") 있으면:
 <action>{"tool": "type", "ref": "e460", "text": "pass123"}</action>
 <action>{"tool": "click", "ref": "e31"}</action>`;
 
-// 축약 시스템 프롬프트 — 2라운드 이후 사용 (~97% 축소)
+// 축약 시스템 프롬프트 — 2라운드 이후 사용 (핵심 운영 규칙 유지)
 const SYSTEM_PROMPT_COMPACT = `브라우저 자동화 에이전트. 반드시 <action> 태그로 도구 호출.
 도구: snapshot, click(ref), type(ref,text), select(ref,values), press_key(key), navigate(url), handle_dialog(accept), close_extra_tabs, tab_list, tab_select(index), hover(ref), wait(ms), focused_snapshot(selector), file_upload(description)
-규칙: snapshot의 ref 번호 사용. 텍스트만 답하지 말고 <action> 실행. 같은 작업 3회 반복 금지. 검색엔진 이동 금지. 검색 필드는 돋보기 버튼 클릭. [NEED_HELP]로 도움 요청.`;
+
+규칙:
+- snapshot의 ref 번호 사용. 텍스트만 답하지 말고 <action> 실행.
+- 같은 작업 3회 반복 금지. 검색엔진 이동 금지.
+- 클릭/입력 후 화면 변화 확인 → snapshot 다시 (ref 번호 변경됨).
+- 검색 선택 필드: 돋보기 버튼(img "btn_popup*") 클릭 → 팝업에서 선택. type+Enter 금지.
+- 팝업/오버레이 방해 시: press_key Escape → 안 되면 snapshot으로 닫기 버튼 찾기.
+- 동적 UI(Nexacro/SAP): 좌측 메뉴가 트리 차지 시 focused_snapshot. iframe → focused_snapshot("iframe").
+- 사용자 전체 작업 완료까지 계속. 한 단계만 하고 멈추지 마세요.
+- [NEED_HELP]로 도움 요청.`;
+
+// ─── 오래된 tool 결과 요약 추출 ───
+
+function extractSnapshotSummary(content: string): string {
+    // 1. Page URL/title 추출
+    const urlMatch = content.match(/- url:\s*(.+)/);
+    const titleMatch = content.match(/- title:\s*(.+)/);
+
+    let summary = '';
+    if (titleMatch || urlMatch) {
+        summary = `Page: ${titleMatch?.[1] || ''} (${urlMatch?.[1] || ''})`;
+    }
+
+    // 2. 주요 인터랙티브 요소 이름 추출 (textbox, button, link 최대 10개)
+    const elements: string[] = [];
+    const elementRegex = /(?:textbox|button|link|combobox|checkbox)\s+"([^"]+)"/g;
+    let m: RegExpExecArray | null;
+    while ((m = elementRegex.exec(content)) !== null && elements.length < 10) {
+        if (!elements.includes(m[1])) elements.push(m[1]);
+    }
+    if (elements.length > 0) {
+        summary += ` | 요소: ${elements.join(', ')}`;
+    }
+
+    // 3. tool 결과 prefix ([click], [navigate] 등) 보존
+    const toolPrefix = content.match(/^\[(\w+)\]/);
+    if (toolPrefix) {
+        summary = `[${toolPrefix[1]}] ${summary}`;
+    }
+
+    return summary || content.split('\n').slice(0, 3).join('\n');
+}
 
 // ─── Hook ───
 
@@ -229,10 +297,10 @@ export function useAgentScenarioBuilder(options?: UseAgentScenarioBuilderOptions
     const [actions, setActions] = useState<Partial<RecordedAction>[]>([]);
     const [isProcessing, setIsProcessing] = useState(false);
     const [isValidating, setIsValidating] = useState(false);
-    const [isConvertingLoop, setIsConvertingLoop] = useState(false);
     const [isBrowserOpen, setIsBrowserOpen] = useState(false);
     const [currentUrl, setCurrentUrl] = useState<string | null>(null);
     const [currentRound, setCurrentRound] = useState(0);
+    const [stopStatus, setStopStatus] = useState<'none' | 'stopping' | 'pausing'>('none');
     const queuedMessageRef = useRef<string | null>(null);
 
     const conversationRef = useRef<ChatMessage[]>([]);
@@ -244,32 +312,51 @@ export function useAgentScenarioBuilder(options?: UseAgentScenarioBuilderOptions
 
     // ─── Human-in-the-loop state ───
     const [isWaitingForHuman, setIsWaitingForHuman] = useState(false);
+    const [humanWaitReason, setHumanWaitReason] = useState<HumanWaitReason | null>(null);
     const humanResumeRef = useRef<{ resolve: (msg?: string) => void } | null>(null);
     const humanActionsRef = useRef<Partial<RecordedAction>[]>([]);
     const capturePollingRef = useRef<ReturnType<typeof setInterval> | null>(null);
 
     // ─── Human-in-the-loop: 캡처 스크립트 주입/수집/폴링 ───
 
-    const injectHumanCaptureScript = useCallback(async () => {
-        try {
-            await browserManager.evaluate(HUMAN_CAPTURE_SCRIPT);
-        } catch (e) {
-            console.warn('[AgentBuilder] Failed to inject human capture script:', e);
+    const injectHumanCaptureScript = useCallback(async (retries = 3) => {
+        for (let i = 0; i < retries; i++) {
+            try {
+                const result = await browserManager.evaluate(HUMAN_CAPTURE_SCRIPT);
+                if (result.success) {
+                    console.log('[AgentBuilder] Human capture script injected:', result.data);
+                    return true;
+                }
+            } catch (e) {
+                console.warn(`[AgentBuilder] Inject attempt ${i + 1}/${retries} failed:`, e);
+            }
+            if (i < retries - 1) await new Promise(r => setTimeout(r, 1000));
         }
+        console.error('[AgentBuilder] Failed to inject human capture script after retries');
+        return false;
     }, []);
 
     const collectHumanActions = useCallback(async () => {
         try {
             const result = await browserManager.evaluate(`(function() {
-                if (!window.__XGEN_HUMAN_CAP) return '[]';
+                if (!window.__XGEN_HUMAN_CAP) return '{"status":"no_cap"}';
                 var actions = window.__XGEN_HUMAN_CAP.actions.splice(0);
-                return JSON.stringify(actions);
+                return JSON.stringify({"status":"ok","count":actions.length,"actions":actions});
             })()`);
             if (result.success && result.data) {
                 const raw = typeof result.data === 'string' ? result.data : JSON.stringify(result.data);
-                const parsed = JSON.parse(raw);
-                if (Array.isArray(parsed)) {
-                    for (const a of parsed) {
+                let parsed: any;
+                try { parsed = JSON.parse(raw); } catch { parsed = null; }
+
+                if (parsed && parsed.status === 'no_cap') {
+                    console.log('[AgentBuilder] __XGEN_HUMAN_CAP not found, re-injecting...');
+                    await injectHumanCaptureScript(1);
+                    return;
+                }
+
+                if (parsed && Array.isArray(parsed.actions) && parsed.actions.length > 0) {
+                    console.log(`[AgentBuilder] Collected ${parsed.actions.length} human actions`);
+                    for (const a of parsed.actions) {
                         const recorded: Partial<RecordedAction> = {
                             action_id: `human_${Date.now()}_${Math.random().toString(36).substr(2, 6)}`,
                             type: a.type === 'input' ? 'type' : a.type === 'keypress' ? 'press_key' : a.type,
@@ -283,9 +370,9 @@ export function useAgentScenarioBuilder(options?: UseAgentScenarioBuilderOptions
                     }
                 }
             }
-        } catch {
-            // 페이지 전환 시 스크립트 소멸 → 재주입
-            await injectHumanCaptureScript();
+        } catch (e) {
+            console.warn('[AgentBuilder] collectHumanActions error, re-injecting:', e);
+            await injectHumanCaptureScript(1);
         }
     }, [injectHumanCaptureScript]);
 
@@ -298,17 +385,25 @@ export function useAgentScenarioBuilder(options?: UseAgentScenarioBuilderOptions
 
     const startCapturePolling = useCallback(() => {
         stopCapturePolling();
-        capturePollingRef.current = setInterval(() => collectHumanActions(), 300);
+        capturePollingRef.current = setInterval(() => collectHumanActions(), 2000);
     }, [stopCapturePolling, collectHumanActions]);
 
     // ─── Human-in-the-loop: 일시정지/재개 ───
 
-    const pauseForHuman = useCallback(async (): Promise<string | undefined> => {
+    const pauseForHuman = useCallback(async (reason: HumanWaitReason = 'paused'): Promise<string | undefined> => {
         setIsWaitingForHuman(true);
+        setHumanWaitReason(reason);
         humanActionsRef.current = [];
 
-        await injectHumanCaptureScript();
-        startCapturePolling();
+        // 페이지 로딩 대기 후 캡처 스크립트 주입
+        await new Promise(r => setTimeout(r, 500));
+        const injected = await injectHumanCaptureScript();
+        if (injected) {
+            startCapturePolling();
+        } else {
+            console.warn('[AgentBuilder] Capture script not injected, polling still started for retry');
+            startCapturePolling();
+        }
 
         return new Promise<string | undefined>((resolve) => {
             humanResumeRef.current = { resolve };
@@ -318,10 +413,10 @@ export function useAgentScenarioBuilder(options?: UseAgentScenarioBuilderOptions
     const resumeFromHuman = useCallback(async (additionalMessage?: string) => {
         stopCapturePolling();
         try {
-            // 타임아웃 3초: 브라우저 연결 불안정 시 hanging 방지
+            // 마지막 수집 시도 (타임아웃 5초)
             await Promise.race([
                 collectHumanActions(),
-                new Promise(r => setTimeout(r, 3000)),
+                new Promise(r => setTimeout(r, 5000)),
             ]);
         } catch (e) {
             console.warn('[AgentBuilder] collectHumanActions failed on resume:', e);
@@ -329,28 +424,34 @@ export function useAgentScenarioBuilder(options?: UseAgentScenarioBuilderOptions
 
         // 캡처된 액션을 시나리오에 기록
         const captured = [...humanActionsRef.current];
+        console.log(`[AgentBuilder] Resume: ${captured.length} human actions captured`, captured);
         if (captured.length > 0) {
             setActions(prev => [...prev, ...captured]);
         }
 
         setIsWaitingForHuman(false);
+        setHumanWaitReason(null);
         humanResumeRef.current?.resolve(additionalMessage);
         humanResumeRef.current = null;
     }, [stopCapturePolling, collectHumanActions]);
 
     const buildResumeContext = useCallback((userMessage?: string): ChatMessage => {
         const captured = humanActionsRef.current;
+        console.log(`[AgentBuilder] buildResumeContext: ${captured.length} actions`, captured);
         let content = '사용자가 수동 조작을 완료했습니다.\n';
 
         if (captured.length > 0) {
-            content += '\n수행된 수동 작업:\n';
+            content += `\n수행된 수동 작업 (${captured.length}개):\n`;
             for (const a of captured) {
-                if (a.type === 'click') content += `- 클릭: ${a.selector}\n`;
+                if (a.type === 'click') content += `- 클릭: ${a.selector}${a.value ? ` ("${a.value}")` : ''}\n`;
                 else if (a.type === 'type') content += `- 입력: "${a.value}" → ${a.selector}\n`;
                 else if (a.type === 'select') content += `- 선택: "${a.value}" → ${a.selector}\n`;
                 else if (a.type === 'navigate') content += `- 페이지 이동: ${a.url}\n`;
                 else if (a.type === 'press_key') content += `- 키 입력: ${a.value}\n`;
+                else content += `- ${a.type}: ${a.selector || ''} ${a.value || ''}\n`;
             }
+        } else {
+            content += '(수동 작업이 자동 캡처되지 않았습니다. 사용자가 직접 브라우저를 조작했을 수 있습니다.)\n';
         }
 
         if (userMessage) {
@@ -421,10 +522,9 @@ export function useAgentScenarioBuilder(options?: UseAgentScenarioBuilderOptions
                 parts.push(`어시스턴트: ${content}`);
             } else if (msg.role === 'tool') {
                 if (oldToolIndices.has(i)) {
-                    // 오래된 tool 결과는 첫 3줄만 (스냅샷 전체 데이터 제거)
-                    const lines = msg.content.split('\n');
-                    const summary = lines.slice(0, 3).join('\n');
-                    parts.push(`도구 결과 (요약):\n${summary}\n[... 이전 도구 결과 축약 ...]`);
+                    // 오래된 tool 결과 → 페이지/요소 요약으로 압축 (첫 3줄 대신 의미있는 정보 보존)
+                    const toolSummary = extractSnapshotSummary(msg.content);
+                    parts.push(`도구 결과 (요약):\n${toolSummary}`);
                 } else {
                     // 최근 tool 결과는 원본 전체 유지 (snapshot ref 보존)
                     parts.push(`도구 결과:\n${msg.content}`);
@@ -600,7 +700,7 @@ export function useAgentScenarioBuilder(options?: UseAgentScenarioBuilderOptions
                     // 1. data-testid (최우선)
                     if (el.dataset && el.dataset.testid) {
                         var s = '[data-testid="' + el.dataset.testid + '"]';
-                        alts.push({ selector: s, type: 'testid', confidence: 1.0 });
+                        alts.push({ selector: s, type: 'css', confidence: 1.0 });
                         if (!primary) primary = s;
                     }
 
@@ -615,7 +715,7 @@ export function useAgentScenarioBuilder(options?: UseAgentScenarioBuilderOptions
                     var ariaLabel = el.getAttribute('aria-label');
                     if (ariaLabel) {
                         var s = tag + '[aria-label="' + ariaLabel.replace(/"/g, '\\\\"') + '"]';
-                        alts.push({ selector: s, type: 'aria', confidence: 0.9 });
+                        alts.push({ selector: s, type: 'css', confidence: 0.9 });
                         if (!primary) primary = s;
                     }
 
@@ -693,6 +793,23 @@ export function useAgentScenarioBuilder(options?: UseAgentScenarioBuilderOptions
         // fallback: elementDesc 그대로 사용
         return { selector: elementDesc, selector_alternatives: [] };
     }, []);
+
+    // ─── 에러 힌트 공통 함수 ───
+    const getErrorHint = (errMsg: string): string => {
+        if (errMsg.includes('intercepts pointer events'))
+            return '\n힌트: 다른 요소가 겹침. press_key Escape 또는 snapshot 확인';
+        if (errMsg.includes('Timeout'))
+            return '\n힌트: 요소 로딩 대기 중. wait(2000) 후 snapshot 다시';
+        if (errMsg.includes('not visible') || errMsg.includes('hidden'))
+            return '\n힌트: 요소 숨겨짐. 스크롤 또는 탭/메뉴 전환 필요';
+        if (errMsg.includes('detached') || errMsg.includes('removed'))
+            return '\n힌트: DOM에서 제거됨. 페이지 변경됨 → snapshot 다시';
+        if (errMsg.includes('Target closed') || errMsg.includes('closed'))
+            return '\n힌트: 탭/페이지 닫힘. tab_list 확인 또는 navigate';
+        if (errMsg.includes('frame') || errMsg.includes('Frame'))
+            return '\n힌트: iframe 관련. focused_snapshot("iframe") 시도';
+        return '';
+    };
 
     const executeBrowserAction = useCallback(async (action: BrowserAction): Promise<{
         success: boolean;
@@ -836,17 +953,22 @@ export function useAgentScenarioBuilder(options?: UseAgentScenarioBuilderOptions
 
                     if (!result.success) {
                         const errMsg = result.error || '';
-                        let failureHint = '';
-                        if (errMsg.includes('intercepts pointer events') || errMsg.includes('Timeout')) {
-                            failureHint = '\n다른 요소가 겹쳐있을 수 있습니다. press_key Escape 또는 snapshot으로 확인하세요.';
-                        }
                         return {
                             success: false,
-                            output: `Failed to click ${elementDesc} [ref=${ref}]: ${errMsg}${failureHint}`,
+                            output: `Failed to click ${elementDesc} [ref=${ref}]: ${errMsg}${getErrorHint(errMsg)}`,
                         };
                     }
 
                     lastSnapshotRef.current = '';
+
+                    // click 응답의 메타데이터에서 페이지 상태 추출 (추가 MCP 호출 없음)
+                    let pageInfo = '';
+                    if (typeof result.data === 'string') {
+                        const pageMatch = result.data.match(/### Page\n([\s\S]*?)(?:\n###|$)/);
+                        if (pageMatch) {
+                            pageInfo = ` → Current page: ${pageMatch[1].trim()}`;
+                        }
+                    }
 
                     recordedAction = {
                         type: 'click',
@@ -859,7 +981,7 @@ export function useAgentScenarioBuilder(options?: UseAgentScenarioBuilderOptions
                     };
                     return {
                         success: true,
-                        output: `Clicked: ${elementDesc} [ref=${ref}]`,
+                        output: `Clicked: ${elementDesc} [ref=${ref}]${pageInfo}`,
                         recordedAction,
                     };
                 }
@@ -887,7 +1009,7 @@ export function useAgentScenarioBuilder(options?: UseAgentScenarioBuilderOptions
                     };
                     return {
                         success: result.success,
-                        output: result.success ? `Typed "${text}" into ${elementDesc} [ref=${ref}]` : `Failed: ${result.error}`,
+                        output: result.success ? `Typed "${text}" into ${elementDesc} [ref=${ref}]` : `Failed: ${result.error}${getErrorHint(result.error || '')}`,
                         recordedAction,
                     };
                 }
@@ -911,7 +1033,7 @@ export function useAgentScenarioBuilder(options?: UseAgentScenarioBuilderOptions
                     };
                     return {
                         success: result.success,
-                        output: result.success ? `Filled "${text}" into ${elementDesc} [ref=${ref}]` : `Failed: ${result.error}`,
+                        output: result.success ? `Filled "${text}" into ${elementDesc} [ref=${ref}]` : `Failed: ${result.error}${getErrorHint(result.error || '')}`,
                         recordedAction,
                     };
                 }
@@ -949,7 +1071,7 @@ export function useAgentScenarioBuilder(options?: UseAgentScenarioBuilderOptions
                     };
                     return {
                         success: result.success,
-                        output: result.success ? `Selected "${values.join(', ')}" in ${elementDesc} [ref=${ref}]` : `Failed: ${result.error}`,
+                        output: result.success ? `Selected "${values.join(', ')}" in ${elementDesc} [ref=${ref}]` : `Failed: ${result.error}${getErrorHint(result.error || '')}`,
                         recordedAction,
                     };
                 }
@@ -970,7 +1092,7 @@ export function useAgentScenarioBuilder(options?: UseAgentScenarioBuilderOptions
                     };
                     return {
                         success: result.success,
-                        output: result.success ? `Hovered: ${elementDesc} [ref=${ref}]` : `Failed: ${result.error}`,
+                        output: result.success ? `Hovered: ${elementDesc} [ref=${ref}]` : `Failed: ${result.error}${getErrorHint(result.error || '')}`,
                         recordedAction,
                     };
                 }
@@ -1125,6 +1247,7 @@ export function useAgentScenarioBuilder(options?: UseAgentScenarioBuilderOptions
 
     const parseResponse = useCallback((response: string): ParsedResponse => {
         const browserActions: BrowserAction[] = [];
+        const parseErrors: string[] = [];
         let text = response;
 
         let match;
@@ -1140,14 +1263,16 @@ export function useAgentScenarioBuilder(options?: UseAgentScenarioBuilderOptions
                     delete browserActions[browserActions.length - 1].args.tool;
                 }
             } catch {
-                console.warn('[AgentBuilder] Failed to parse action:', match[1]);
+                const snippet = match[1].trim().substring(0, 80);
+                console.warn('[AgentBuilder] Failed to parse action:', snippet);
+                parseErrors.push(`[PARSE_ERROR] <action> JSON 파싱 실패. 원문: "${snippet}". JSON 형식을 확인하세요.`);
             }
         }
 
         text = response.replace(ACTION_REGEX, '').trim();
         ACTION_REGEX.lastIndex = 0;
 
-        return { text, actions: browserActions };
+        return { text, actions: browserActions, parseErrors };
     }, []);
 
     // ─── 시나리오 정리 (실패/중복 액션 제거) ───
@@ -1248,6 +1373,7 @@ export function useAgentScenarioBuilder(options?: UseAgentScenarioBuilderOptions
             let sameSignatureCount = 0;
             let textOnlyRetries = 0;   // 보고서 모드 재시도 카운터
             let totalRounds = 0;       // 전체 라운드 카운터 (pause 후에도 유지)
+            const refActionCounts: Record<string, number> = {};  // ref 반복 감지
 
             // 외부 루프: MAX_ROUNDS 도달 후 human 응답 시 다시 시작
             outerLoop: while (true) {
@@ -1271,6 +1397,7 @@ export function useAgentScenarioBuilder(options?: UseAgentScenarioBuilderOptions
 
                 // 중지/일시정지 요청 확인
                 if (stopRef.current === 'stop') {
+                    setStopStatus('none');
                     const stopMsg: ChatMessage = {
                         id: `msg_${Date.now()}_stopped`,
                         role: 'system',
@@ -1283,6 +1410,7 @@ export function useAgentScenarioBuilder(options?: UseAgentScenarioBuilderOptions
                 }
                 if (stopRef.current === 'pause') {
                     stopRef.current = false;
+                    setStopStatus('none');
                     const pauseMsg: ChatMessage = {
                         id: `msg_${Date.now()}_paused`,
                         role: 'assistant',
@@ -1292,7 +1420,8 @@ export function useAgentScenarioBuilder(options?: UseAgentScenarioBuilderOptions
                     conversationRef.current = [...conversationRef.current, pauseMsg];
                     setMessages([...conversationRef.current]);
 
-                    const userResponse = await pauseForHuman();
+                    const userResponse = await pauseForHuman('paused');
+                    if (stopRef.current === 'stop') break;
                     const resumeMsg = buildResumeContext(userResponse);
                     conversationRef.current = [...conversationRef.current, resumeMsg];
                     setMessages([...conversationRef.current]);
@@ -1303,7 +1432,7 @@ export function useAgentScenarioBuilder(options?: UseAgentScenarioBuilderOptions
                 const llmResponse = await callLLM(conversationRef.current);
 
                 // 2. 응답 파싱
-                const { text, actions: browserActions } = parseResponse(llmResponse);
+                const { text, actions: browserActions, parseErrors } = parseResponse(llmResponse);
 
                 if (browserActions.length === 0) {
                     // [NEED_HELP] 마커 감지 → 사용자 수동 조작 모드
@@ -1319,7 +1448,8 @@ export function useAgentScenarioBuilder(options?: UseAgentScenarioBuilderOptions
                         setMessages([...conversationRef.current]);
 
                         // 일시정지: 사용자 수동 조작 대기
-                        const userResponse = await pauseForHuman();
+                        const userResponse = await pauseForHuman('need_help');
+                        if (stopRef.current === 'stop') break;
 
                         // 재개: 수동 액션 컨텍스트 + LLM 루프 continue
                         const resumeMsg = buildResumeContext(userResponse);
@@ -1328,9 +1458,13 @@ export function useAgentScenarioBuilder(options?: UseAgentScenarioBuilderOptions
                         continue;
                     }
 
-                    // 보고서 모드 감지: round > 0이고 action 없이 텍스트 → 최대 2번 재시도
-                    // (LLM이 "정리하겠습니다", "요약" 등 보고서를 쓰다가 action을 빠뜨린 경우)
-                    if (round > 0 && round < MAX_ROUNDS - 1 && textOnlyRetries < 2) {
+                    // 완료 보고 감지: LLM이 "완료", "종료", "끝" 등을 명시하면 재촉하지 않고 바로 종료
+                    const completionKeywords = /완료|종료|끝났|마무리|성공적으로|모든\s*작업|모든\s*지시/;
+                    const looksLikeCompletion = completionKeywords.test(text);
+
+                    // 보고서 모드 감지: round > 0이고 action 없이 텍스트 → 최대 1번 재시도
+                    // 단, 완료 보고처럼 보이면 재시도하지 않음
+                    if (!looksLikeCompletion && round > 0 && round < MAX_ROUNDS - 1 && textOnlyRetries < 1) {
                         textOnlyRetries++;
                         const nudgeMsg: ChatMessage = {
                             id: `msg_${Date.now()}_nudge`,
@@ -1362,7 +1496,8 @@ export function useAgentScenarioBuilder(options?: UseAgentScenarioBuilderOptions
                     setMessages([...conversationRef.current]);
 
                     // human-in-the-loop: 사용자가 추가 지시를 줄 수 있음
-                    const userResponse = await pauseForHuman();
+                    const userResponse = await pauseForHuman('completion');
+                    if (stopRef.current === 'stop') break;
                     const resumeMsg = buildResumeContext(userResponse);
                     conversationRef.current = [...conversationRef.current, resumeMsg];
                     setMessages([...conversationRef.current]);
@@ -1386,7 +1521,8 @@ export function useAgentScenarioBuilder(options?: UseAgentScenarioBuilderOptions
                         setMessages([...conversationRef.current]);
 
                         // 일시정지: 사용자 수동 조작 대기
-                        const userResponse = await pauseForHuman();
+                        const userResponse = await pauseForHuman('stuck');
+                        if (stopRef.current === 'stop') break;
                         const resumeMsg = buildResumeContext(userResponse);
                         conversationRef.current = [...conversationRef.current, resumeMsg];
                         setMessages([...conversationRef.current]);
@@ -1399,11 +1535,38 @@ export function useAgentScenarioBuilder(options?: UseAgentScenarioBuilderOptions
                 }
                 lastToolSignature = toolSignature;
 
-                // 3. 브라우저 액션 실행
+                // 3. LLM 텍스트를 먼저 표시 (브라우저 액션 실행 전)
+                const assistantMsgId = `msg_${Date.now()}_${round}`;
+                if (text) {
+                    const previewMsg: ChatMessage = {
+                        id: assistantMsgId,
+                        role: 'assistant',
+                        content: text,
+                        timestamp: new Date(),
+                    };
+                    conversationRef.current = [...conversationRef.current, previewMsg];
+                    setMessages([...conversationRef.current]);
+                }
+
+                // 4. 브라우저 액션 실행
                 const toolOutputs: string[] = [];
                 const roundActions: Partial<RecordedAction>[] = [];
 
+                // 파싱 에러가 있으면 LLM에게 피드백
+                if (parseErrors.length > 0) {
+                    toolOutputs.push(...parseErrors);
+                }
+
                 for (const action of browserActions) {
+                    // ref 반복 감지: 같은 ref에 3회 이상 동일 도구 사용 시 경고
+                    if (['click', 'type', 'select'].includes(action.tool) && action.args.ref) {
+                        const key = `${action.tool}:${action.args.ref}`;
+                        refActionCounts[key] = (refActionCounts[key] || 0) + 1;
+                        if (refActionCounts[key] >= 3) {
+                            toolOutputs.push(`[WARNING] ${action.tool} ref=${action.args.ref}를 ${refActionCounts[key]}회 반복. 다른 접근법을 시도하세요 (다른 ref, 다른 도구, 또는 snapshot 다시).`);
+                        }
+                    }
+
                     const result = await executeBrowserAction(action);
                     toolOutputs.push(`[${action.tool}] ${result.output}`);
 
@@ -1421,17 +1584,25 @@ export function useAgentScenarioBuilder(options?: UseAgentScenarioBuilderOptions
                     }
                 }
 
-                // 어시스턴트 메시지 (텍스트 + 실행된 액션)
-                const assistantMsg: ChatMessage = {
-                    id: `msg_${Date.now()}_${round}`,
-                    role: 'assistant',
-                    content: text || '(액션 실행 중...)',
-                    timestamp: new Date(),
-                    actions: roundActions,
-                };
-                conversationRef.current = [...conversationRef.current, assistantMsg];
+                // 5. 어시스턴트 메시지 업데이트 (액션 배지 추가)
+                // text가 이미 표시됐으면 기존 메시지를 교체, 아니면 새로 추가
+                if (text) {
+                    // 기존 preview 메시지를 액션 포함 버전으로 교체
+                    conversationRef.current = conversationRef.current.map((m: ChatMessage) =>
+                        m.id === assistantMsgId ? { ...m, actions: roundActions } : m
+                    );
+                } else {
+                    const assistantMsg: ChatMessage = {
+                        id: assistantMsgId,
+                        role: 'assistant',
+                        content: '(액션 실행 중...)',
+                        timestamp: new Date(),
+                        actions: roundActions,
+                    };
+                    conversationRef.current = [...conversationRef.current, assistantMsg];
+                }
 
-                // 4. 도구 결과를 대화에 추가
+                // 6. 도구 결과를 대화에 추가
                 const toolMsg: ChatMessage = {
                     id: `msg_${Date.now()}_tool_${round}`,
                     role: 'tool',
@@ -1444,6 +1615,7 @@ export function useAgentScenarioBuilder(options?: UseAgentScenarioBuilderOptions
                 // 각 라운드 끝에서도 pause 체크 (액션 실행 후 즉시 반응)
                 if (stopRef.current === 'pause') {
                     stopRef.current = false;
+                    setStopStatus('none');
                     const pauseMsg: ChatMessage = {
                         id: `msg_${Date.now()}_paused`,
                         role: 'assistant',
@@ -1453,13 +1625,15 @@ export function useAgentScenarioBuilder(options?: UseAgentScenarioBuilderOptions
                     conversationRef.current = [...conversationRef.current, pauseMsg];
                     setMessages([...conversationRef.current]);
 
-                    const userResponse = await pauseForHuman();
+                    const userResponse = await pauseForHuman('paused');
+                    if (stopRef.current === 'stop') break;
                     const resumeMsg = buildResumeContext(userResponse);
                     conversationRef.current = [...conversationRef.current, resumeMsg];
                     setMessages([...conversationRef.current]);
                     // continue → 다음 라운드에서 LLM 재호출
                 }
                 if (stopRef.current === 'stop') {
+                    setStopStatus('none');
                     const stopMsg2: ChatMessage = {
                         id: `msg_${Date.now()}_stopped`,
                         role: 'system',
@@ -1485,7 +1659,8 @@ export function useAgentScenarioBuilder(options?: UseAgentScenarioBuilderOptions
             conversationRef.current = [...conversationRef.current, maxRoundMsg];
             setMessages([...conversationRef.current]);
 
-            const userResponse = await pauseForHuman();
+            const userResponse = await pauseForHuman('max_rounds');
+            if (stopRef.current === 'stop') break outerLoop;
             const resumeMsg = buildResumeContext(userResponse);
             conversationRef.current = [...conversationRef.current, resumeMsg];
             setMessages([...conversationRef.current]);
@@ -1504,6 +1679,7 @@ export function useAgentScenarioBuilder(options?: UseAgentScenarioBuilderOptions
         } finally {
             setIsProcessing(false);
             setCurrentRound(0);
+            setStopStatus('none');
             // 로딩 메시지 제거
             setMessages(prev => prev.filter(m => !m.isLoading));
             // 시나리오 자동 정리 (실패/중복 액션 제거)
@@ -1590,11 +1766,23 @@ export function useAgentScenarioBuilder(options?: UseAgentScenarioBuilderOptions
 
     const stopProcessing = useCallback(() => {
         stopRef.current = 'stop';
+        setStopStatus('stopping');
         abortRef.current?.abort();
-    }, []);
+        // pauseForHuman() 대기 중이면 강제 resolve → outerLoop에서 stopRef 체크
+        if (humanResumeRef.current) {
+            stopCapturePolling();
+            setIsWaitingForHuman(false);
+            setHumanWaitReason(null);
+            humanResumeRef.current.resolve(undefined);
+            humanResumeRef.current = null;
+        }
+    }, [stopCapturePolling]);
 
     const pauseProcessing = useCallback(() => {
         stopRef.current = 'pause';
+        setStopStatus('pausing');
+        // pauseForHuman() 대기 중이면 → 이미 일시정지 상태이므로 그대로 유지
+        // (사용자가 완료 버튼 누르면 자연스럽게 pause 처리됨)
     }, []);
 
     // ─── 초기화 ───
@@ -1809,47 +1997,50 @@ ${chatContext || '(맥락 없음)'}
         }
     }, [isValidating, actions, callLLM]);
 
-    // ─── 엑셀 루프 변환 (액션을 엑셀 컬럼 기반 반복으로 변환) ───
+    // ─── Excel Mapping ───
 
-    const convertToExcelLoop = useCallback(async (excelColumns?: string[]) => {
-        if (isConvertingLoop || actions.length === 0) return;
-        setIsConvertingLoop(true);
+    const [excelMapping, setExcelMapping] = useState<ExcelMappingState>({
+        isActive: false,
+        fileId: null,
+        fileAlias: 'default',
+        columns: [],
+        sampleRows: [],
+        mappings: [],
+        isMapping: false,
+        summary: '',
+    });
+
+    const startExcelMapping = useCallback((fileId: string, alias: string, columns: string[], sampleRows: Record<string, any>[]) => {
+        setExcelMapping({
+            isActive: true,
+            fileId,
+            fileAlias: alias,
+            columns,
+            sampleRows,
+            mappings: [],
+            isMapping: false,
+            summary: '',
+        });
+    }, []);
+
+    const cancelExcelMapping = useCallback(() => {
+        setExcelMapping({
+            isActive: false,
+            fileId: null,
+            fileAlias: 'default',
+            columns: [],
+            sampleRows: [],
+            mappings: [],
+            isMapping: false,
+            summary: '',
+        });
+    }, []);
+
+    const autoMapExcelColumns = useCallback(async () => {
+        if (actions.length === 0 || excelMapping.columns.length === 0) return;
+        setExcelMapping(prev => ({ ...prev, isMapping: true }));
 
         try {
-            // 1. 엑셀 컬럼 정보 확보
-            let columns: string[] = excelColumns || [];
-
-            if (columns.length === 0) {
-                // 워크플로우에 연결된 파일에서 컬럼 정보 조회 시도
-                try {
-                    const fileList = await listTableDataFiles(interactionIdRef.current);
-                    if (fileList.success && fileList.files.length > 0) {
-                        // 첫 번째 엑셀 파일의 컬럼 가져오기
-                        const excelFile = fileList.files.find(f =>
-                            f.filename.endsWith('.xlsx') || f.filename.endsWith('.xls') || f.filename.endsWith('.csv')
-                        );
-                        if (excelFile) {
-                            // 파일의 첫 행에서 컬럼명 읽기 — scenarioRecorderAPI 사용
-                            const colResponse = await apiClient(
-                                `${API_BASE_URL}/api/scenario-recorder/excel/${encodeURIComponent(excelFile.filename)}/columns`
-                            );
-                            if (colResponse.ok) {
-                                const colData = await colResponse.json();
-                                columns = colData.columns || [];
-                            }
-                        }
-                    }
-                } catch (e) {
-                    console.warn('[AgentBuilder] Failed to fetch excel columns from workflow files:', e);
-                }
-            }
-
-            // 컬럼을 못 가져왔으면 LLM에게 액션 값에서 추론하도록 요청
-            const columnsInfo = columns.length > 0
-                ? `\n\n## 엑셀 파일 컬럼 목록\n${columns.map(c => `- ${c}`).join('\n')}`
-                : '\n\n## 엑셀 컬럼 정보 없음\n엑셀 파일 컬럼 정보가 없습니다. 액션의 값과 컨텍스트를 분석하여 반복 대상 액션을 식별하고, 적절한 컬럼명을 제안하세요.';
-
-            // 2. 액션 목록 직렬화
             const actionsSummary = actions.map((a, i) => {
                 const parts = [`${i + 1}. [${a.type}]`];
                 if (a.selector) parts.push(`selector="${a.selector}"`);
@@ -1857,174 +2048,151 @@ ${chatContext || '(맥락 없음)'}
                 if (a.value) parts.push(`value="${a.value}"`);
                 if (a.element_tag) parts.push(`tag=${a.element_tag}`);
                 if (a.element_text) parts.push(`text="${a.element_text}"`);
-                if (a.value_type) parts.push(`value_type=${a.value_type}`);
                 return parts.join(' ');
             }).join('\n');
 
-            // 3. LLM에게 엑셀 루프 변환 요청
-            const convertPrompt = `아래는 브라우저 자동화 시나리오의 액션 목록입니다.
-이 시나리오를 엑셀 데이터 기반 반복 시나리오로 변환하세요.
+            const userRequests = conversationRef.current
+                .filter(m => m.role === 'user')
+                .map(m => m.content)
+                .slice(0, 3)
+                .join('\n');
+
+            const sampleStr = excelMapping.sampleRows.slice(0, 3)
+                .map((row, i) => `  행${i + 1}: ${JSON.stringify(row)}`)
+                .join('\n');
+
+            const mapPrompt = `아래 시나리오 액션 목록과 엑셀 컬럼 정보를 보고, 어떤 액션이 엑셀 데이터로 치환되어야 하는지 매핑해주세요.
+
+## 사용자 요청
+${userRequests || '(없음)'}
 
 ## 현재 액션 목록
 ${actionsSummary}
-${columnsInfo}
 
-## 변환 규칙
-1. **반복 대상 식별**: 엑셀 행마다 반복 실행해야 하는 액션을 찾으세요.
-   - 상품코드 입력, 수량 입력, 금액 입력 등 데이터 입력 액션
-   - 검색/조회 클릭, Enter 키 등 데이터 입력과 연관된 액션
-2. **비반복 액션**: 로그인, 메뉴 이동, 초기 설정 등 한 번만 실행하는 액션은 제외
-3. **value_key 매핑**: 각 반복 액션의 값이 어떤 엑셀 컬럼에 대응하는지 지정
-   - 컬럼명이 있으면 매칭, 없으면 적절한 컬럼명 제안
-4. **loop_start_index**: 반복이 시작되는 액션의 인덱스 (1-based)
+## 엑셀 컬럼
+${excelMapping.columns.join(', ')}
 
-## 응답 형식
-반드시 아래 JSON 형식으로만 응답하세요:
+## 샘플 데이터
+${sampleStr}
+
+## 규칙
+1. type/fill 액션 중 엑셀 컬럼 값으로 치환해야 하는 것을 찾으세요
+2. 로그인, 네비게이션 등 매 행 반복하지 않는 액션은 in_loop=false
+3. 데이터 입력 구간의 액션은 in_loop=true (클릭, Enter 등 포함)
+4. value_type이 "excel_column"인 경우 value_key에 컬럼명을 지정
+
+## 응답 형식 (JSON만)
 \`\`\`json
 {
-  "loop_actions": [
-    {"index": 15, "value_key": "상품코드", "reason": "상품코드 입력 필드"},
-    {"index": 17, "value_key": "수량", "reason": "배송예정량 입력"},
-    {"index": 18, "value_key": "", "reason": "Enter 키 (반복에 포함되지만 엑셀 값 불필요)"}
+  "mappings": [
+    {"index": 1, "value_type": "literal", "in_loop": false, "reason": "사이트 이동"},
+    {"index": 4, "value_type": "excel_column", "value_key": "자재코드", "in_loop": true, "reason": "상품코드 입력"}
   ],
-  "loop_start_index": 14,
-  "loop_end_index": 20,
-  "suggested_columns": ["상품코드", "수량"],
-  "summary": "상품코드 입력 → 수량 입력 → Enter 반복 구간 설정"
+  "summary": "자재코드, 수량을 엑셀에서 가져와 반복 입력합니다."
 }
 \`\`\`
-반복 대상이 없으면: \`{"loop_actions": [], "summary": "반복 대상 액션 없음"}\``;
+모든 액션에 대해 매핑을 생성하세요. (index는 1부터 시작)`;
 
-            const convertConversation: ChatMessage[] = [
-                {
-                    id: `msg_convert_${Date.now()}`,
-                    role: 'user',
-                    content: convertPrompt,
-                    timestamp: new Date(),
-                },
-            ];
-            const response = await callLLM(convertConversation);
-
-            // 4. JSON 추출 및 파싱
-            const jsonMatch = response.match(/```json\s*([\s\S]*?)```/) || response.match(/\{[\s\S]*"loop_actions"[\s\S]*\}/);
-            let parsed: {
-                loop_actions: { index: number; value_key: string; reason: string }[];
-                loop_start_index?: number;
-                loop_end_index?: number;
-                suggested_columns?: string[];
-                summary: string;
-            };
-            try {
-                const jsonStr = jsonMatch ? (jsonMatch[1] || jsonMatch[0]) : response;
-                parsed = JSON.parse(jsonStr.trim());
-            } catch {
-                const msg: ChatMessage = {
-                    id: `msg_convert_result_${Date.now()}`,
-                    role: 'assistant',
-                    content: `엑셀 루프 변환 결과:\n${response}`,
-                    timestamp: new Date(),
-                };
-                conversationRef.current = [...conversationRef.current, msg];
-                setMessages([...conversationRef.current]);
-                return;
-            }
-
-            if (!parsed.loop_actions || parsed.loop_actions.length === 0) {
-                const msg: ChatMessage = {
-                    id: `msg_convert_none_${Date.now()}`,
-                    role: 'assistant',
-                    content: `엑셀 루프 변환: ${parsed.summary || '반복 대상 액션을 찾지 못했습니다.'}`,
-                    timestamp: new Date(),
-                };
-                conversationRef.current = [...conversationRef.current, msg];
-                setMessages([...conversationRef.current]);
-                return;
-            }
-
-            // 5. 액션에 in_loop, value_type, value_key 적용
-            const loopStart = (parsed.loop_start_index || parsed.loop_actions[0].index) - 1; // 0-based
-            const loopEnd = (parsed.loop_end_index || parsed.loop_actions[parsed.loop_actions.length - 1].index) - 1;
-            const loopActionIndices = new Map(
-                parsed.loop_actions.map(la => [la.index - 1, la]) // 0-based
-            );
-
-            setActions(prev => {
-                const updated = prev.map((action, i) => {
-                    const loopInfo = loopActionIndices.get(i);
-
-                    if (loopInfo) {
-                        // 엑셀 컬럼 매핑 액션
-                        return {
-                            ...action,
-                            in_loop: true,
-                            value_type: loopInfo.value_key ? 'excel_column' as const : action.value_type,
-                            value_key: loopInfo.value_key || undefined,
-                        };
-                    } else if (i >= loopStart && i <= loopEnd) {
-                        // 루프 구간 내 비매핑 액션 (클릭, 대기 등) — 반복에 포함
-                        return { ...action, in_loop: true };
-                    }
-
-                    // 루프 구간 외 — in_loop: false 유지
-                    return action;
-                });
-
-                console.log(`[AgentBuilder] Excel loop: ${parsed.loop_actions.length} actions mapped, range [${loopStart + 1}-${loopEnd + 1}]`);
-                return updated;
-            });
-
-            // 6. 결과 채팅 표시
-            const actionDesc = parsed.loop_actions.map(la =>
-                `- #${la.index}: ${la.value_key ? `엑셀 컬럼 "${la.value_key}"` : '반복 포함'} — ${la.reason}`
-            ).join('\n');
-
-            const suggestedCols = parsed.suggested_columns?.length
-                ? `\n\n필요한 엑셀 컬럼: ${parsed.suggested_columns.join(', ')}`
-                : '';
-
-            const resultMsg: ChatMessage = {
-                id: `msg_convert_done_${Date.now()}`,
-                role: 'assistant',
-                content: `엑셀 루프 변환 완료 (${parsed.loop_actions.length}개 액션):\n${actionDesc}${suggestedCols}\n\n${parsed.summary || ''}`,
+            const mapConversation: ChatMessage[] = [{
+                id: `msg_excelmap_${Date.now()}`,
+                role: 'user',
+                content: mapPrompt,
                 timestamp: new Date(),
-            };
-            conversationRef.current = [...conversationRef.current, resultMsg];
-            setMessages([...conversationRef.current]);
+            }];
+            const response = await callLLM(mapConversation);
+
+            const jsonMatch = response.match(/```json\s*([\s\S]*?)```/) || response.match(/\{[\s\S]*"mappings"[\s\S]*\}/);
+            const jsonStr = jsonMatch ? (jsonMatch[1] || jsonMatch[0]) : response;
+            const parsed = JSON.parse(jsonStr.trim());
+
+            const mappings: ExcelMappingEntry[] = (parsed.mappings || []).map((m: any) => ({
+                index: (m.index || 1) - 1, // 1-based → 0-based
+                value_type: m.value_type || 'literal',
+                value_key: m.value_key,
+                in_loop: !!m.in_loop,
+                reason: m.reason,
+            }));
+
+            setExcelMapping(prev => ({
+                ...prev,
+                mappings,
+                isMapping: false,
+                summary: parsed.summary || '',
+            }));
         } catch (error) {
-            const errMsg: ChatMessage = {
-                id: `msg_convert_err_${Date.now()}`,
-                role: 'system',
-                content: `엑셀 루프 변환 오류: ${error instanceof Error ? error.message : String(error)}`,
-                timestamp: new Date(),
-            };
-            conversationRef.current = [...conversationRef.current, errMsg];
-            setMessages([...conversationRef.current]);
-        } finally {
-            setIsConvertingLoop(false);
+            console.error('[AgentBuilder] autoMapExcelColumns failed:', error);
+            setExcelMapping(prev => ({ ...prev, isMapping: false, summary: `매핑 실패: ${error instanceof Error ? error.message : String(error)}` }));
         }
-    }, [isConvertingLoop, actions, callLLM]);
+    }, [actions, excelMapping.columns, excelMapping.sampleRows, callLLM]);
+
+    const updateSingleMapping = useCallback((index: number, updates: Partial<ExcelMappingEntry>) => {
+        setExcelMapping(prev => ({
+            ...prev,
+            mappings: prev.mappings.map(m =>
+                m.index === index ? { ...m, ...updates } : m
+            ),
+        }));
+    }, []);
+
+    const applyExcelMapping = useCallback(() => {
+        const { mappings } = excelMapping;
+        if (mappings.length === 0) return;
+
+        const mappingMap = new Map<number, ExcelMappingEntry>(mappings.map(m => [m.index, m]));
+
+        setActions((prev: Partial<RecordedAction>[]) => prev.map((action: Partial<RecordedAction>, idx: number) => {
+            const mapping = mappingMap.get(idx);
+            if (!mapping) return action;
+            return {
+                ...action,
+                value_type: mapping.value_type,
+                ...(mapping.value_key ? { value_key: mapping.value_key } : {}),
+                in_loop: mapping.in_loop,
+            };
+        }));
+
+        // 적용 완료 메시지
+        const appliedCount = mappings.filter(m => m.value_type === 'excel_column').length;
+        const loopCount = mappings.filter(m => m.in_loop).length;
+        const msg: ChatMessage = {
+            id: `msg_excelmap_applied_${Date.now()}`,
+            role: 'system',
+            content: `Excel 매핑 적용: ${appliedCount}개 액션에 컬럼 매핑, ${loopCount}개 액션 반복 설정`,
+            timestamp: new Date(),
+        };
+        conversationRef.current = [...conversationRef.current, msg];
+        setMessages([...conversationRef.current]);
+
+        // 패널은 열어둠 (사용자가 결과 확인 후 닫을 수 있도록)
+    }, [excelMapping]);
 
     return {
         messages,
         actions,
         isProcessing,
         isValidating,
-        isConvertingLoop,
         isBrowserOpen,
         currentUrl,
         isWaitingForHuman,
+        humanWaitReason,
         sendMessage,
         startBrowser,
         closeBrowser,
         clearChat,
         cleanupActions,
         validateActions,
-        convertToExcelLoop,
         resumeFromHuman,
         currentRound,
         maxRounds: MAX_ROUNDS,
+        stopStatus,
         queueMessage,
         stopProcessing,
         pauseProcessing,
+        excelMapping,
+        startExcelMapping,
+        autoMapExcelColumns,
+        applyExcelMapping,
+        updateSingleMapping,
+        cancelExcelMapping,
     };
 }

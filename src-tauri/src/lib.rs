@@ -83,10 +83,10 @@ async fn auto_init_app_mode(app: &tauri::AppHandle) -> Result<(), String> {
 
             (last_mode, server_url)
         } else {
-            // Remote WebView: 기본값 Standalone (별도 백엔드 URL 불필요)
-            // xgen.x2bee.com 자체가 Next.js 프록시 역할
-            log::info!("No settings file found, using default Standalone mode");
-            ("standalone".to_string(), None)
+            // Remote WebView: 기본값 Connected (서버 인증 사용)
+            // xgen.x2bee.com이 Next.js 프록시 역할하므로 Connected 모드로 동작
+            log::info!("No settings file found, using default Connected mode");
+            ("connected".to_string(), Some(DEFAULT_SERVER_URL.to_string()))
         }
     };
 
@@ -179,6 +179,37 @@ async fn auto_start_tunnel(app: &tauri::AppHandle) -> Result<(), String> {
 /// Main Tauri application entry point
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    // Load .env file: try multiple locations
+    // 1. Executable directory (macOS: Contents/MacOS/.env)
+    // 2. Resources directory (macOS: Contents/Resources/.env, via bundle.resources)
+    // 3. Current working directory (개발 모드)
+    let exe_dir = std::env::current_exe()
+        .ok()
+        .and_then(|p| p.parent().map(|d| d.to_path_buf()));
+    let mut env_loaded = false;
+    if let Some(ref dir) = exe_dir {
+        // Try executable directory first
+        let env_path = dir.join(".env");
+        if env_path.exists() {
+            if dotenvy::from_path(&env_path).is_ok() {
+                env_loaded = true;
+            }
+        }
+        // Try Resources directory (macOS bundle)
+        if !env_loaded {
+            let resources_env = dir.join("../Resources/.env");
+            if resources_env.exists() {
+                if dotenvy::from_path(&resources_env).is_ok() {
+                    env_loaded = true;
+                }
+            }
+        }
+    }
+    // Fallback: current working directory
+    if !env_loaded {
+        let _ = dotenvy::dotenv();
+    }
+
     // Initialize application state
     let app_state = Arc::new(AppState::new());
 
