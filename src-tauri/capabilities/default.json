@@ -4,7 +4,7 @@
   "description": "XGEN Desktop App default capabilities",
   "windows": ["main"],
   "remote": {
-    "urls": ["https://$TAURI_REMOTE_DOMAIN", "http://localhost:*"]
+    "urls": ["https://localhost", "http://localhost:*"]
   },
   "permissions": [
     "core:default",
@@ -17,6 +17,11 @@
     {
       "identifier": "shell:allow-execute",
       "allow": [
+        {
+          "name": "sh",
+          "cmd": "sh",
+          "args": true
+        },
         {
           "name": "binaries/xgen-workflow",
           "sidecar": true,
