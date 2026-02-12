@@ -150,18 +150,28 @@ restore_config() {
 # trap으로 스크립트 종료 시 항상 복원
 trap restore_config EXIT
 
+# WSL 환경에서는 Windows의 cargo.exe를 사용
+if command -v cargo &>/dev/null; then
+    CARGO_CMD="cargo"
+elif command -v cargo.exe &>/dev/null; then
+    CARGO_CMD="cargo.exe"
+else
+    print_error "cargo를 찾을 수 없습니다. Rust가 설치되어 있는지 확인하세요."
+    exit 1
+fi
+
 if [ "$DEV_MODE" = true ]; then
     print_step "Tauri 개발 모드 실행 (cargo tauri dev)"
     echo -e "  WebView URL: ${GREEN}$TAURI_DEV_URL${NC}"
     echo -e "  사용 필드:   ${GREEN}devUrl${NC} (개발 모드)"
     echo ""
-    cargo tauri dev
+    $CARGO_CMD tauri dev
 else
     print_step "Tauri 프로덕션 빌드 (cargo tauri build)"
     echo -e "  WebView URL: ${GREEN}$TAURI_DEV_URL${NC}"
     echo -e "  사용 필드:   ${GREEN}frontendDist${NC} (프로덕션 모드)"
     echo ""
-    cargo tauri build
+    $CARGO_CMD tauri build
 
     print_step "빌드 완료!"
     echo "빌드된 앱 위치:"
