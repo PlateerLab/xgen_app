@@ -44,7 +44,7 @@ pub async fn proxy_local_llm(
         return Err(AppError::Unknown("Only localhost URLs are allowed for proxy".to_string()));
     }
 
-    let client = reqwest::Client::new();
+    let client = crate::shared::http::client();
 
     let mut request_builder = match method.to_uppercase().as_str() {
         "GET" => client.get(&url),
@@ -110,7 +110,7 @@ pub async fn proxy_local_llm_stream(
         return Err(AppError::Unknown("Only localhost URLs are allowed for proxy".to_string()));
     }
 
-    let client = reqwest::Client::new();
+    let client = crate::shared::http::client();
 
     let mut request_builder = match method.to_uppercase().as_str() {
         "GET" => client.get(&url),

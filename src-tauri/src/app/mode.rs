@@ -106,7 +106,7 @@ pub async fn check_gateway_connection(state: State<'_, Arc<AppState>>) -> Result
         AppMode::Service { service_url } => {
             log::info!("Checking connection to service: {}", service_url);
 
-            let client = reqwest::Client::new();
+            let client = crate::shared::http::client();
             let url = format!("{}/health", service_url);
 
             match client.get(&url).send().await {
@@ -125,7 +125,7 @@ pub async fn check_gateway_connection(state: State<'_, Arc<AppState>>) -> Result
             log::info!("Checking connection to: {}", server_url);
 
             // Try to reach the health endpoint
-            let client = reqwest::Client::new();
+            let client = crate::shared::http::client();
             let url = format!("{}/health", server_url);
 
             match client.get(&url).send().await {

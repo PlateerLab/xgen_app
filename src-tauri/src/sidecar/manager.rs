@@ -266,19 +266,15 @@ impl SidecarManager {
 
     /// Check if a service is healthy
     async fn check_health(&self, url: &str) -> bool {
-        let client = reqwest::Client::builder()
-            .timeout(std::time::Duration::from_secs(2))
-            .build()
-            .ok();
+        let client = crate::shared::http::client();
+        let timeout = std::time::Duration::from_secs(2);
 
-        if let Some(client) = client {
-            // Try health endpoint first, then root
-            for endpoint in &["/health", "/docs", "/"] {
-                let full_url = format!("{}{}", url, endpoint);
-                if let Ok(resp) = client.get(&full_url).send().await {
-                    if resp.status().is_success() || resp.status().as_u16() == 307 {
-                        return true;
-                    }
+        // Try health endpoint first, then root
+        for endpoint in &["/health", "/docs", "/"] {
+            let full_url = format!("{}{}", url, endpoint);
+            if let Ok(resp) = client.get(&full_url).timeout(timeout).send().await {
+                if resp.status().is_success() || resp.status().as_u16() == 307 {
+                    return true;
                 }
             }
         }

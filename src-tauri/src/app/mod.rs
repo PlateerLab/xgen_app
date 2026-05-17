@@ -2,6 +2,7 @@
 
 pub mod mode;
 pub mod settings;
+pub mod setup;
 pub mod state;
 
 pub use state::*;

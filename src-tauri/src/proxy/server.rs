@@ -197,7 +197,7 @@ async fn proxy_handler(
     log::debug!("Proxying request to: {}", target_url);
 
     // 요청 전달
-    let client = reqwest::Client::new();
+    let client = crate::shared::http::client();
     let method = req.method().clone();
 
     let mut request_builder = match method {
