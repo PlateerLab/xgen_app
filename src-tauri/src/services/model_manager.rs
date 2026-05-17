@@ -117,7 +117,7 @@ impl ModelManager {
                             .unwrap_or_else(|| "Unknown".to_string());
 
                         models.push(ModelInfo {
-                            id: uuid::Uuid::new_v4().to_string(),
+                            id: Self::stable_id(&path),
                             name: name.clone(),
                             path: path.clone(),
                             size_bytes: metadata.len(),
@@ -132,6 +132,15 @@ impl ModelManager {
         }
 
         Ok(models)
+    }
+
+    /// Stable ID derived from the model file path, so the same file always
+    /// maps to the same ID across `list_models` calls.
+    fn stable_id(path: &std::path::Path) -> String {
+        use std::hash::{Hash, Hasher};
+        let mut hasher = std::collections::hash_map::DefaultHasher::new();
+        path.to_string_lossy().hash(&mut hasher);
+        format!("{:016x}", hasher.finish())
     }
 
     /// Detect quantization from filename

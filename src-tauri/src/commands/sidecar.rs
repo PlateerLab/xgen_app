@@ -3,6 +3,7 @@
 //! Commands for managing Python sidecar processes (xgen-workflow, etc.)
 
 use std::collections::HashMap;
+use std::sync::Arc;
 use tauri::{AppHandle, State};
 
 use crate::error::Result;
@@ -13,7 +14,7 @@ use crate::state::{AppMode, AppState};
 #[tauri::command]
 pub async fn start_sidecar(
     app_handle: AppHandle,
-    state: State<'_, AppState>,
+    state: State<'_, Arc<AppState>>,
     name: String,
     env: Option<HashMap<String, String>>,
 ) -> Result<SidecarStatus> {
@@ -28,7 +29,7 @@ pub async fn start_sidecar(
 
 /// Stop a sidecar service
 #[tauri::command]
-pub async fn stop_sidecar(state: State<'_, AppState>, name: String) -> Result<()> {
+pub async fn stop_sidecar(state: State<'_, Arc<AppState>>, name: String) -> Result<()> {
     tracing::info!("Stopping sidecar: {}", name);
 
     let mut manager = state.sidecar_manager.write().await;
@@ -46,7 +47,7 @@ pub async fn stop_sidecar(state: State<'_, AppState>, name: String) -> Result<()
 
 /// Stop all running sidecars
 #[tauri::command]
-pub async fn stop_all_sidecars(state: State<'_, AppState>) -> Result<()> {
+pub async fn stop_all_sidecars(state: State<'_, Arc<AppState>>) -> Result<()> {
     tracing::info!("Stopping all sidecars");
 
     let mut manager = state.sidecar_manager.write().await;
@@ -61,21 +62,21 @@ pub async fn stop_all_sidecars(state: State<'_, AppState>) -> Result<()> {
 
 /// Get status of a specific sidecar
 #[tauri::command]
-pub async fn get_sidecar_status(state: State<'_, AppState>, name: String) -> Result<SidecarStatus> {
+pub async fn get_sidecar_status(state: State<'_, Arc<AppState>>, name: String) -> Result<SidecarStatus> {
     let manager = state.sidecar_manager.read().await;
     manager.get_status(&name).await
 }
 
 /// Get status of all sidecars
 #[tauri::command]
-pub async fn get_all_sidecar_status(state: State<'_, AppState>) -> Result<Vec<SidecarStatus>> {
+pub async fn get_all_sidecar_status(state: State<'_, Arc<AppState>>) -> Result<Vec<SidecarStatus>> {
     let manager = state.sidecar_manager.read().await;
     Ok(manager.get_all_status().await)
 }
 
 /// List available sidecars (registered but not necessarily running)
 #[tauri::command]
-pub async fn list_sidecars(state: State<'_, AppState>) -> Result<Vec<String>> {
+pub async fn list_sidecars(state: State<'_, Arc<AppState>>) -> Result<Vec<String>> {
     let manager = state.sidecar_manager.read().await;
     Ok(manager.list_sidecars())
 }
@@ -84,7 +85,7 @@ pub async fn list_sidecars(state: State<'_, AppState>) -> Result<Vec<String>> {
 #[tauri::command]
 pub async fn enable_service_mode(
     app_handle: AppHandle,
-    state: State<'_, AppState>,
+    state: State<'_, Arc<AppState>>,
     service_name: String,
     env: Option<HashMap<String, String>>,
 ) -> Result<SidecarStatus> {
@@ -116,7 +117,7 @@ pub async fn enable_service_mode(
 
 /// Switch to Standalone mode (stop sidecar if running)
 #[tauri::command]
-pub async fn enable_standalone_mode(state: State<'_, AppState>) -> Result<()> {
+pub async fn enable_standalone_mode(state: State<'_, Arc<AppState>>) -> Result<()> {
     tracing::info!("Enabling Standalone mode");
 
     // Stop any running sidecars
@@ -133,7 +134,7 @@ pub async fn enable_standalone_mode(state: State<'_, AppState>) -> Result<()> {
 
 /// Get current app mode info
 #[tauri::command]
-pub async fn get_current_mode(state: State<'_, AppState>) -> Result<SidecarAppModeInfo> {
+pub async fn get_current_mode(state: State<'_, Arc<AppState>>) -> Result<SidecarAppModeInfo> {
     let mode = state.app_mode.read().await;
     let manager = state.sidecar_manager.read().await;
 

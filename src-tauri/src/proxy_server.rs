@@ -15,6 +15,9 @@ use std::sync::Arc;
 use tokio::sync::RwLock;
 use tower_http::cors::{Any, CorsLayer};
 
+/// Max request body size buffered when proxying a request (32 MiB).
+const MAX_PROXY_BODY_BYTES: usize = 32 * 1024 * 1024;
+
 /// 프록시 서버 상태
 #[derive(Clone)]
 pub struct ProxyServerState {
@@ -73,7 +76,7 @@ impl ProxyServer {
             .with_state(state);
 
         // 서버 바인딩
-        let addr = std::net::SocketAddr::from(([0, 0, 0, 0], port));
+        let addr = std::net::SocketAddr::from(([127, 0, 0, 1], port));
         let listener = tokio::net::TcpListener::bind(addr)
             .await
             .map_err(|e| format!("Failed to bind to port {}: {}", port, e))?;
@@ -218,7 +221,7 @@ async fn proxy_handler(
     }
 
     // Body 전달
-    let body_bytes = match axum::body::to_bytes(req.into_body(), usize::MAX).await {
+    let body_bytes = match axum::body::to_bytes(req.into_body(), MAX_PROXY_BODY_BYTES).await {
         Ok(bytes) => bytes,
         Err(e) => {
             log::error!("Failed to read request body: {}", e);
