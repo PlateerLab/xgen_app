@@ -10,9 +10,9 @@ use tauri::{AppHandle, Manager};
 use tauri::webview::WebviewWindowBuilder;
 
 use crate::error::{AppError, Result};
-use crate::services::{LlmClient, XgenApiClient};
-use crate::services::llm_client::ChatMessage;
-use crate::state::AppState;
+use crate::llm::{ChatMessage, LlmClient};
+use crate::xgen::XgenApiClient;
+use crate::app::AppState;
 
 /// Open AI CLI in a separate window with auth token
 #[tauri::command]

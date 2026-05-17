@@ -10,7 +10,7 @@ const XGEN_TOKEN: &str = "eyJ0eXAiOiJKV1QiLCJhbGciOiJIUzI1NiJ9.eyJzdWIiOiI1Iiwid
 
 #[tokio::test]
 async fn test_xgen_api_workflow_list() {
-    let client = app_lib::services::XgenApiClient::new(
+    let client = app_lib::xgen::XgenApiClient::new(
         XGEN_BASE_URL.to_string(),
         Some(XGEN_TOKEN.to_string()),
     );
@@ -36,7 +36,7 @@ async fn test_xgen_api_workflow_list() {
 
 #[tokio::test]
 async fn test_xgen_api_llm_status() {
-    let client = app_lib::services::XgenApiClient::new(
+    let client = app_lib::xgen::XgenApiClient::new(
         XGEN_BASE_URL.to_string(),
         Some(XGEN_TOKEN.to_string()),
     );
@@ -55,7 +55,7 @@ async fn test_xgen_api_llm_status() {
 
 #[tokio::test]
 async fn test_xgen_api_llm_config_default() {
-    let client = app_lib::services::XgenApiClient::new(
+    let client = app_lib::xgen::XgenApiClient::new(
         XGEN_BASE_URL.to_string(),
         Some(XGEN_TOKEN.to_string()),
     );
@@ -77,7 +77,7 @@ async fn test_xgen_api_llm_config_default() {
 
 #[tokio::test]
 async fn test_xgen_api_llm_config_per_provider() {
-    let client = app_lib::services::XgenApiClient::new(
+    let client = app_lib::xgen::XgenApiClient::new(
         XGEN_BASE_URL.to_string(),
         Some(XGEN_TOKEN.to_string()),
     );
@@ -98,7 +98,7 @@ async fn test_xgen_api_llm_config_per_provider() {
 
 #[tokio::test]
 async fn test_list_available_providers() {
-    let client = app_lib::services::XgenApiClient::new(
+    let client = app_lib::xgen::XgenApiClient::new(
         XGEN_BASE_URL.to_string(),
         Some(XGEN_TOKEN.to_string()),
     );
@@ -120,25 +120,25 @@ async fn test_list_available_providers() {
 
 #[tokio::test]
 async fn test_llm_client_from_xgen() {
-    let xgen = app_lib::services::XgenApiClient::new(
+    let xgen = app_lib::xgen::XgenApiClient::new(
         XGEN_BASE_URL.to_string(),
         Some(XGEN_TOKEN.to_string()),
     );
 
     // Test default (anthropic)
-    let result = app_lib::services::LlmClient::from_xgen(&xgen, None, None).await;
+    let result = app_lib::llm::LlmClient::from_xgen(&xgen, None, None).await;
     println!("=== LLM Client (default) ===");
     assert!(result.is_ok(), "Default LLM client should init OK");
 
     // Test with specific provider
-    let result = app_lib::services::LlmClient::from_xgen(&xgen, Some("openai"), None).await;
+    let result = app_lib::llm::LlmClient::from_xgen(&xgen, Some("openai"), None).await;
     println!("=== LLM Client (openai) ===");
     assert!(result.is_ok(), "OpenAI LLM client should init OK");
 }
 
 #[tokio::test]
 async fn test_tool_definitions() {
-    let tools = app_lib::services::XgenApiClient::tool_definitions();
+    let tools = app_lib::xgen::XgenApiClient::tool_definitions();
     println!("=== Tool Definitions ===");
     println!("Total tools: {}", tools.len());
     for tool in &tools {

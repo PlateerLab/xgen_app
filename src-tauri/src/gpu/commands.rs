@@ -8,7 +8,7 @@ use tauri::State;
 
 use crate::error::Result;
 use crate::gpu::{get_hardware_status, HardwareStatus};
-use crate::state::AppState;
+use crate::app::AppState;
 
 /// Get system hardware information
 ///

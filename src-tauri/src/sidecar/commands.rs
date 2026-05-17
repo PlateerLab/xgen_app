@@ -7,8 +7,8 @@ use std::sync::Arc;
 use tauri::{AppHandle, State};
 
 use crate::error::Result;
-use crate::services::SidecarStatus;
-use crate::state::{AppMode, AppState};
+use crate::sidecar::SidecarStatus;
+use crate::app::{AppMode, AppState};
 
 /// Start a sidecar service
 #[tauri::command]

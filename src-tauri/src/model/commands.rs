@@ -6,8 +6,8 @@ use std::sync::Arc;
 use tauri::State;
 
 use crate::error::Result;
-use crate::services::ModelInfo;
-use crate::state::AppState;
+use crate::model::ModelInfo;
+use crate::app::AppState;
 
 /// List all available models
 #[tauri::command]

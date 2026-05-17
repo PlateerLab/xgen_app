@@ -17,8 +17,8 @@ use futures::StreamExt;
 use tokio::sync::Mutex;
 
 use crate::error::{AppError, Result};
-use crate::proxy_server::ProxyServer;
-use crate::tunnel::TunnelManager;
+use crate::proxy::server::ProxyServer;
+use crate::proxy::tunnel::TunnelManager;
 
 /// Response from local LLM proxy
 #[derive(serde::Serialize, Debug)]

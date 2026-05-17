@@ -2,16 +2,19 @@
 //!
 //! A personalized AI workstation with proxy, tunnel, and sidecar support.
 
-pub mod commands;
+pub mod app;
+pub mod cli;
 pub mod error;
 pub mod gpu;
-pub mod tunnel;
-pub mod proxy_server;
-pub mod services;
-pub mod state;
+pub mod llm;
+pub mod model;
+pub mod proxy;
+pub mod sidecar;
+pub mod tools;
+pub mod xgen;
 
-use commands::ProxyServerManager;
-use state::AppState;
+use app::AppState;
+use proxy::ProxyServerManager;
 use std::sync::Arc;
 use tauri::Manager;
 
@@ -39,7 +42,7 @@ async fn auto_init_app_mode(app: &tauri::AppHandle) -> Result<(), String> {
             log::info!("No settings file, using {} mode: {}", default_mode, default_url);
             let state = app.state::<Arc<AppState>>();
             let mut mode = state.app_mode.write().await;
-            *mode = state::AppMode::Connected { server_url: default_url.clone() };
+            *mode = app::AppMode::Connected { server_url: default_url.clone() };
             let mut gateway = state.gateway_url.write().await;
             *gateway = Some(default_url);
         } else {
@@ -71,7 +74,7 @@ async fn auto_init_app_mode(app: &tauri::AppHandle) -> Result<(), String> {
 
             let state = app.state::<Arc<AppState>>();
             let mut mode = state.app_mode.write().await;
-            *mode = state::AppMode::Connected { server_url: url.clone() };
+            *mode = app::AppMode::Connected { server_url: url.clone() };
 
             let mut gateway = state.gateway_url.write().await;
             *gateway = Some(url);
@@ -230,53 +233,53 @@ pub fn run() {
         })
         // Register all commands
         .invoke_handler(tauri::generate_handler![
-            // Hardware Commands
-            commands::get_hardware_info,
-            // Model Management Commands
-            commands::list_models,
-            commands::download_model,
-            commands::delete_model,
-            commands::get_models_dir,
-            // Mode Commands
-            commands::set_app_mode,
-            commands::get_app_mode,
-            commands::check_gateway_connection,
-            // Sidecar Commands (xgen-workflow, etc.)
-            commands::start_sidecar,
-            commands::stop_sidecar,
-            commands::stop_all_sidecars,
-            commands::get_sidecar_status,
-            commands::get_all_sidecar_status,
-            commands::list_sidecars,
-            commands::enable_service_mode,
-            commands::enable_standalone_mode,
-            commands::get_current_mode,
-            // Settings Commands (persistent)
-            commands::save_app_settings,
-            commands::load_app_settings,
-            commands::test_gateway_connection,
-            commands::test_local_llm_connection,
-            // Local LLM Proxy Commands
-            commands::proxy_local_llm,
-            commands::proxy_local_llm_stream,
-            // Proxy Server Commands
-            commands::start_proxy_server,
-            commands::stop_proxy_server,
-            commands::get_proxy_server_status,
-            commands::update_proxy_endpoint,
-            // Bore Tunnel Commands
-            commands::start_tunnel,
-            commands::stop_tunnel,
-            commands::get_tunnel_status,
-            // AI CLI Commands
-            commands::open_cli_window,
-            commands::cli_send_message,
-            commands::cli_get_history,
-            commands::cli_clear_session,
-            commands::cli_set_token,
-            commands::cli_get_token,
-            commands::cli_get_session_info,
-            commands::cli_list_providers,
+            // Hardware
+            gpu::commands::get_hardware_info,
+            // Model management
+            model::commands::list_models,
+            model::commands::download_model,
+            model::commands::delete_model,
+            model::commands::get_models_dir,
+            // Mode
+            app::mode::set_app_mode,
+            app::mode::get_app_mode,
+            app::mode::check_gateway_connection,
+            // Sidecar (xgen-workflow, etc.)
+            sidecar::commands::start_sidecar,
+            sidecar::commands::stop_sidecar,
+            sidecar::commands::stop_all_sidecars,
+            sidecar::commands::get_sidecar_status,
+            sidecar::commands::get_all_sidecar_status,
+            sidecar::commands::list_sidecars,
+            sidecar::commands::enable_service_mode,
+            sidecar::commands::enable_standalone_mode,
+            sidecar::commands::get_current_mode,
+            // Settings (persistent)
+            app::settings::save_app_settings,
+            app::settings::load_app_settings,
+            app::settings::test_gateway_connection,
+            app::settings::test_local_llm_connection,
+            // Local LLM proxy
+            proxy::commands::proxy_local_llm,
+            proxy::commands::proxy_local_llm_stream,
+            // Proxy server
+            proxy::commands::start_proxy_server,
+            proxy::commands::stop_proxy_server,
+            proxy::commands::get_proxy_server_status,
+            proxy::commands::update_proxy_endpoint,
+            // Bore tunnel
+            proxy::commands::start_tunnel,
+            proxy::commands::stop_tunnel,
+            proxy::commands::get_tunnel_status,
+            // AI CLI
+            cli::commands::open_cli_window,
+            cli::commands::cli_send_message,
+            cli::commands::cli_get_history,
+            cli::commands::cli_clear_session,
+            cli::commands::cli_set_token,
+            cli::commands::cli_get_token,
+            cli::commands::cli_get_session_info,
+            cli::commands::cli_list_providers,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

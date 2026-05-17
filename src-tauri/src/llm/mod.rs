@@ -10,9 +10,8 @@ use serde_json::Value;
 use tauri::{AppHandle, Emitter, Listener};
 
 use crate::error::{AppError, Result};
-use crate::services::XgenApiClient;
-use crate::services::xgen_api::LlmProviderConfig;
-use crate::services::tool_search;
+use crate::xgen::{LlmProviderConfig, XgenApiClient};
+use crate::tools as tool_search;
 
 const MAX_TOOL_ROUNDS: usize = 10;
 

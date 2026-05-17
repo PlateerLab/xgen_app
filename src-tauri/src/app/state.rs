@@ -6,8 +6,9 @@ use std::sync::Arc;
 use tokio::sync::RwLock;
 
 use crate::gpu::SystemInfo;
-use crate::services::{ModelManager, SidecarManager};
-use crate::services::llm_client::ChatMessage;
+use crate::model::ModelManager;
+use crate::sidecar::SidecarManager;
+use crate::llm::ChatMessage;
 
 /// Global application state shared across all Tauri commands
 pub struct AppState {

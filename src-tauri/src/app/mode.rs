@@ -6,7 +6,7 @@ use std::sync::Arc;
 use tauri::State;
 
 use crate::error::{AppError, Result};
-use crate::state::{AppMode, AppState};
+use crate::app::{AppMode, AppState};
 
 /// Set the application mode
 #[tauri::command(rename_all = "camelCase")]

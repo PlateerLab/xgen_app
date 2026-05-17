@@ -3,6 +3,7 @@
 //! Provides system hardware information.
 //! Note: GPU detection and device mapping is handled by mistral.rs automatically.
 
+pub mod commands;
 pub mod detection;
 
 pub use detection::{
